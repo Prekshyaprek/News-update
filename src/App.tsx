@@ -1,0 +1,568 @@
+import {useCallback, useEffect, useMemo, useState} from 'react';
+import {BookOpen, Globe2, Home, ListOrdered, Newspaper, Search} from 'lucide-react';
+import {AdminStudioView} from './components/AdminStudioView';
+import {ArticleCard} from './components/ArticleCard';
+import {ArticleReaderModal} from './components/ArticleReaderModal';
+import {EditionMasthead, type BreakingWireItem} from './components/EditionMasthead';
+import {FrontPageMagazine} from './components/FrontPageMagazine';
+import {OfflineIndicator} from './components/OfflineIndicator';
+import {StudyDeskView} from './components/StudyDeskView';
+import {TopFifteenBriefing} from './components/TopFifteenBriefing';
+import {useOnlineStatus} from './hooks/useOnlineStatus';
+import {
+  INTERNATIONAL_CATEGORIES,
+  NEPAL_CATEGORIES,
+  type DailyQuizQuestion,
+  type NewsArticle,
+  type NewsCategory,
+  type RssFeedSource,
+  type StudyNote,
+  type SyncMeta,
+} from './types/news';
+import {
+  deleteStudyNote,
+  getSavedArticles,
+  getStudyNotes,
+  loadOfflineFeedSnapshot,
+  saveOfflineFeedSnapshot,
+  saveStudyNote,
+  toggleSavedArticle,
+} from './utils/offlineDb';
+
+type ActiveTab = 'home' | 'top15' | 'nepal' | 'international' | 'study' | 'studio';
+
+const DEFAULT_SYNC_META: SyncMeta = {
+  lastSyncedAt: null,
+  nextSyncAt: null,
+  syncIntervalMinutes: 60,
+  isSyncing: false,
+  totalArticles: 0,
+};
+
+export default function App() {
+  const isOnline = useOnlineStatus();
+
+  const [activeTab, setActiveTab] = useState<ActiveTab>('home');
+  const [darkMode, setDarkMode] = useState<boolean>(() => {
+    try {
+      return document.documentElement.classList.contains('dark');
+    } catch {
+      return false;
+    }
+  });
+
+  const [articles, setArticles] = useState<NewsArticle[]>([]);
+  const [topFifteen, setTopFifteen] = useState<NewsArticle[]>([]);
+  const [breakingItems, setBreakingItems] = useState<BreakingWireItem[]>([]);
+  const [feeds, setFeeds] = useState<RssFeedSource[]>([]);
+  const [syncMeta, setSyncMeta] = useState<SyncMeta>(DEFAULT_SYNC_META);
+  const [quizQuestions, setQuizQuestions] = useState<DailyQuizQuestion[]>([]);
+
+  const [loading, setLoading] = useState(true);
+  const [isSyncing, setIsSyncing] = useState(false);
+
+  const [selectedCategory, setSelectedCategory] = useState<NewsCategory | 'all'>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+
+  const [activeArticle, setActiveArticle] = useState<NewsArticle | null>(null);
+  const [savedArticles, setSavedArticles] = useState<NewsArticle[]>([]);
+  const [studyNotes, setStudyNotes] = useState<StudyNote[]>([]);
+  const [authToken, setAuthToken] = useState<string | null>(null);
+
+  const savedIds = useMemo(() => new Set(savedArticles.map((a) => a.id)), [savedArticles]);
+
+  const loadLocalStudyData = useCallback(async () => {
+    const [saved, notes] = await Promise.all([getSavedArticles(), getStudyNotes()]);
+    setSavedArticles(saved);
+    setStudyNotes(notes);
+  }, []);
+
+  const fetchEditionData = useCallback(async () => {
+    try {
+      const [newsRes, quizRes] = await Promise.all([
+        fetch('/api/news'),
+        fetch('/api/quiz'),
+      ]);
+
+      if (!newsRes.ok) throw new Error('Network error');
+      const data = await newsRes.json();
+
+      const nextArticles: NewsArticle[] = Array.isArray(data.articles) ? data.articles : [];
+      const nextTopFifteen: NewsArticle[] = Array.isArray(data.topFifteen) ? data.topFifteen : [];
+      const nextBreaking: BreakingWireItem[] = Array.isArray(data.breaking) ? data.breaking : [];
+      const nextFeeds: RssFeedSource[] = Array.isArray(data.feeds) ? data.feeds : [];
+      const nextMeta: SyncMeta = data.syncMeta || DEFAULT_SYNC_META;
+
+      setArticles(nextArticles);
+      setTopFifteen(nextTopFifteen);
+      setBreakingItems(nextBreaking);
+      setFeeds(nextFeeds);
+      setSyncMeta(nextMeta);
+      await saveOfflineFeedSnapshot(nextArticles, nextMeta);
+
+      if (quizRes.ok) {
+        const quizData = await quizRes.json();
+        if (Array.isArray(quizData.questions)) {
+          setQuizQuestions(quizData.questions);
+        }
+      }
+    } catch {
+      const snapshot = await loadOfflineFeedSnapshot();
+      if (snapshot.articles.length > 0) {
+        setArticles(snapshot.articles);
+        setTopFifteen(
+          snapshot.articles
+            .filter((a) => a.isTopFifteen)
+            .sort((a, b) => (a.topFifteenRank ?? 99) - (b.topFifteenRank ?? 99))
+            .slice(0, 15),
+        );
+        setBreakingItems(
+          snapshot.articles.slice(0, 10).map((a) => ({
+            id: a.id,
+            title: a.title,
+            section: a.section,
+            sourceName: a.sourceName,
+          })),
+        );
+        if (snapshot.syncMeta) setSyncMeta(snapshot.syncMeta);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadLocalStudyData();
+    fetchEditionData();
+
+    const poll = setInterval(() => {
+      if (navigator.onLine) {
+        fetchEditionData();
+      }
+    }, 10 * 60 * 1000);
+
+    return () => clearInterval(poll);
+  }, [fetchEditionData, loadLocalStudyData]);
+
+  useEffect(() => {
+    if (!loading && articles.length === 0 && isOnline) {
+      const timer = setTimeout(() => {
+        fetchEditionData();
+      }, 4000);
+      return () => clearTimeout(timer);
+    }
+  }, [loading, articles.length, isOnline, fetchEditionData]);
+
+  const handleToggleDarkMode = () => {
+    const next = !darkMode;
+    setDarkMode(next);
+    document.documentElement.classList.toggle('dark', next);
+    try {
+      localStorage.setItem('hd_theme', next ? 'dark' : 'light');
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleSyncNow = async () => {
+    if (!isOnline) return;
+    setIsSyncing(true);
+    try {
+      await fetch('/api/sync', {method: 'POST'});
+      await fetchEditionData();
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
+  const handleToggleSave = async (article: NewsArticle) => {
+    await toggleSavedArticle(article);
+    await loadLocalStudyData();
+  };
+
+  const handleSaveNote = async (article: NewsArticle, noteText: string) => {
+    const existing = studyNotes.find((n) => n.articleId === article.id);
+    const now = new Date().toISOString();
+    await saveStudyNote({
+      id: existing?.id || `note-${article.id}`,
+      articleId: article.id,
+      articleTitle: article.title,
+      section: article.section,
+      category: article.category,
+      note: noteText,
+      createdAt: existing?.createdAt || now,
+      updatedAt: now,
+    });
+    if (!savedIds.has(article.id)) {
+      await toggleSavedArticle(article);
+    }
+    await loadLocalStudyData();
+  };
+
+  const handleDeleteNote = async (noteId: string) => {
+    await deleteStudyNote(noteId);
+    await loadLocalStudyData();
+  };
+
+  const handleSelectTab = (tab: ActiveTab) => {
+    setActiveTab(tab);
+    setSelectedCategory('all');
+    window.scrollTo({top: 0, behavior: 'smooth'});
+  };
+
+  const handleSelectBreaking = (articleId: string) => {
+    const found = articles.find((a) => a.id === articleId);
+    if (found) setActiveArticle(found);
+  };
+
+  const searchedArticles = useMemo(() => {
+    if (!searchQuery.trim()) return articles;
+    const q = searchQuery.trim().toLowerCase();
+    return articles.filter(
+      (art) =>
+        art.title.toLowerCase().includes(q) ||
+        (art.titleNe && art.titleNe.toLowerCase().includes(q)) ||
+        art.summary.toLowerCase().includes(q) ||
+        art.sourceName.toLowerCase().includes(q) ||
+        art.category.toLowerCase().includes(q),
+    );
+  }, [articles, searchQuery]);
+
+  const nepalAllArticles = useMemo(
+    () => searchedArticles.filter((a) => a.section === 'nepal'),
+    [searchedArticles],
+  );
+  const intlAllArticles = useMemo(
+    () => searchedArticles.filter((a) => a.section === 'international'),
+    [searchedArticles],
+  );
+
+  const sectionFilteredArticles = useMemo(() => {
+    const base = activeTab === 'nepal' ? nepalAllArticles : intlAllArticles;
+    if (selectedCategory === 'all') return base;
+    return base.filter((a) => a.category === selectedCategory);
+  }, [activeTab, nepalAllArticles, intlAllArticles, selectedCategory]);
+
+  const activeCategoryChoices: Array<NewsCategory | 'all'> =
+    activeTab === 'nepal'
+      ? ['all', ...NEPAL_CATEGORIES]
+      : activeTab === 'international'
+        ? ['all', ...INTERNATIONAL_CATEGORIES]
+        : ['all'];
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[#FAF9F6] text-[#1C1917] dark:bg-[#121110] dark:text-[#F4F1EA] pb-20 md:pb-8">
+      {/* 3-Zone Top Navigation Bar */}
+      <header className="border-b border-[#E3DDD3] dark:border-[#2E2A26] bg-[#FAF9F6] dark:bg-[#121110]">
+        <div className="max-w-7xl mx-auto px-5 sm:px-8 lg:px-12 h-16 flex items-center justify-between gap-8">
+          {/* Zone 1: Single-line Brand Wordmark */}
+          <button
+            type="button"
+            onClick={() => handleSelectTab('home')}
+            className="font-editorial text-xl sm:text-2xl font-bold tracking-tight text-[#1C1917] dark:text-[#F4F1EA] whitespace-nowrap shrink-0 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2C4A6E]"
+          >
+            Prek&apos;s News Updater
+          </button>
+
+          {/* Zone 2: 5 Concise Single-Line Navigation Links */}
+          <nav
+            aria-label="Primary sections"
+            className="hidden md:flex items-center gap-6 text-sm font-medium"
+          >
+            {(
+              [
+                ['home', 'Front Page'],
+                ['top15', 'Top 15'],
+                ['nepal', 'Nepal News'],
+                ['international', 'International'],
+                ['study', 'Study Desk'],
+              ] as const
+            ).map(([tabKey, label]) => {
+              const isActive = activeTab === tabKey;
+              return (
+                <button
+                  key={tabKey}
+                  type="button"
+                  onClick={() => handleSelectTab(tabKey)}
+                  className={`py-1 whitespace-nowrap shrink-0 transition-colors border-b-2 ${
+                    isActive
+                      ? 'border-[#991B1B] dark:border-[#F87171] text-[#1C1917] dark:text-[#F4F1EA] font-semibold'
+                      : 'border-transparent text-[#57534E] dark:text-[#A8A29E] hover:text-[#1C1917] dark:hover:text-[#F4F1EA]'
+                  }`}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Zone 3: Single Primary Action */}
+          <div className="flex items-center shrink-0">
+            <button
+              type="button"
+              onClick={() => handleSelectTab('studio')}
+              className={`px-4 py-2 min-h-[40px] text-xs font-semibold rounded-md transition-opacity whitespace-nowrap shrink-0 ${
+                activeTab === 'studio'
+                  ? 'bg-[#991B1B] text-white'
+                  : 'bg-[#1C1917] dark:bg-[#F4F1EA] text-[#FAF9F6] dark:text-[#121110] hover:opacity-90'
+              }`}
+            >
+              Studio
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Dual-Date Edition Bar & Breaking Wire Ticker */}
+      <EditionMasthead
+        darkMode={darkMode}
+        onToggleDarkMode={handleToggleDarkMode}
+        syncMeta={syncMeta}
+        isSyncing={isSyncing}
+        onSyncNow={handleSyncNow}
+        savedCount={savedArticles.length}
+        onOpenStudyDesk={() => handleSelectTab('study')}
+        breakingItems={breakingItems}
+        onSelectBreaking={handleSelectBreaking}
+      />
+
+      {/* Main Content Container with Generous Magazine Margins */}
+      <main className="flex-1 max-w-7xl w-full mx-auto px-5 sm:px-8 lg:px-12">
+        {activeTab === 'top15' ? (
+          <TopFifteenBriefing
+            topFifteen={topFifteen}
+            savedIds={savedIds}
+            onOpenArticle={setActiveArticle}
+            onToggleSave={handleToggleSave}
+            onStartQuiz={() => handleSelectTab('study')}
+          />
+        ) : activeTab === 'study' ? (
+          <StudyDeskView
+            savedArticles={savedArticles}
+            studyNotes={studyNotes}
+            quizQuestions={quizQuestions}
+            onOpenArticle={setActiveArticle}
+            onRemoveSaved={handleToggleSave}
+            onDeleteNote={handleDeleteNote}
+          />
+        ) : activeTab === 'studio' ? (
+          <AdminStudioView
+            authToken={authToken}
+            onSetAuthToken={setAuthToken}
+            articles={articles}
+            feeds={feeds}
+            isSyncing={isSyncing}
+            onSyncNow={handleSyncNow}
+            onRefreshData={fetchEditionData}
+          />
+        ) : activeTab === 'home' ? (
+          <>
+            {/* Calm Front Page Header & Quick Search */}
+            <div className="pt-8 pb-2 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+              <div>
+                <p className="text-xs uppercase tracking-widest font-semibold text-[#57534E] dark:text-[#A8A29E]">
+                  Daily Magazine · Rule of 5 Edition
+                </p>
+                <h1 className="mt-1 font-editorial text-3xl sm:text-4xl font-bold text-[#1C1917] dark:text-[#F4F1EA]">
+                  National &amp; International Front Page
+                </h1>
+              </div>
+
+              <div className="flex items-center gap-3">
+                <div className="relative w-full sm:w-64">
+                  <Search
+                    className="w-4 h-4 text-[#78716C] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                    aria-hidden="true"
+                  />
+                  <input
+                    type="search"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Search नेपाली or English..."
+                    aria-label="Search news headlines"
+                    className="w-full min-h-[40px] pl-9 pr-3 rounded-md border border-[#D6CEBE] dark:border-[#3A3530] bg-[#FFFFFF] dark:bg-[#191715] text-xs text-[#1C1917] dark:text-[#F4F1EA] placeholder:text-[#78716C] focus:outline-none focus:border-[#2C4A6E]"
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => handleSelectTab('top15')}
+                  className="px-3.5 py-2 min-h-[40px] text-xs font-semibold rounded-md border border-[#D6CEBE] dark:border-[#3A3530] bg-[#FFFFFF] dark:bg-[#191715] hover:border-[#991B1B] transition-colors whitespace-nowrap shrink-0"
+                >
+                  Open Top 15
+                </button>
+              </div>
+            </div>
+
+            {loading ? (
+              <div className="py-16 text-center text-sm text-[#57534E] dark:text-[#A8A29E]">
+                Loading today&apos;s edition...
+              </div>
+            ) : (
+              <FrontPageMagazine
+                nepalArticles={nepalAllArticles}
+                intlArticles={intlAllArticles}
+                savedIds={savedIds}
+                onOpenArticle={setActiveArticle}
+                onToggleSave={handleToggleSave}
+                onNavigateSection={(sec) => handleSelectTab(sec)}
+              />
+            )}
+          </>
+        ) : (
+          /* Dedicated Full Section View (Nepal News or International News) */
+          <section
+            aria-label={activeTab === 'nepal' ? 'Nepal News Desk' : 'International News Desk'}
+            className="py-8 sm:py-10"
+          >
+            <div
+              className={`rounded-2xl border p-6 sm:p-8 ${
+                activeTab === 'nepal'
+                  ? 'border-[#EAD4D0] dark:border-[#392222] bg-[#FCF5F4] dark:bg-[#1B1313]'
+                  : 'border-[#D3DEE9] dark:border-[#243242] bg-[#F1F5F8] dark:bg-[#131820]'
+              }`}
+            >
+              <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-5 border-b border-black/10 dark:border-white/10">
+                <div>
+                  <p
+                    className={`text-xs uppercase tracking-widest font-semibold ${
+                      activeTab === 'nepal'
+                        ? 'text-[#991B1B] dark:text-[#F87171]'
+                        : 'text-[#2C4A6E] dark:text-[#93C5FD]'
+                    }`}
+                  >
+                    {activeTab === 'nepal'
+                      ? 'नेपाल समाचार · राजनीति, सरकार, संसद, न्यायपालिका र राजपत्र'
+                      : 'Global Desk · Geopolitics, International Law, Courts & World Power'}
+                  </p>
+                  <h1 className="mt-1.5 font-editorial text-3xl sm:text-4xl font-bold text-[#1C1917] dark:text-[#F4F1EA]">
+                    {activeTab === 'nepal' ? 'नेपाल समाचार (Nepal News)' : 'International News'}
+                  </h1>
+                </div>
+
+                <div className="relative w-full sm:w-72">
+                  <Search
+                    className="w-4 h-4 text-[#78716C] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                    aria-hidden="true"
+                  />
+                  <input
+                    type="search"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder={
+                      activeTab === 'nepal' ? 'समाचार खोज्नुहोस्...' : 'Search global headlines...'
+                    }
+                    aria-label="Search section headlines"
+                    className="w-full min-h-[40px] pl-9 pr-3 rounded-md border border-[#D6CEBE] dark:border-[#3A3530] bg-[#FFFFFF] dark:bg-[#191715] text-xs text-[#1C1917] dark:text-[#F4F1EA] placeholder:text-[#78716C] focus:outline-none focus:border-[#2C4A6E]"
+                  />
+                </div>
+              </div>
+
+              {/* Desk Category Filter Controls */}
+              <div className="mt-5 flex items-center gap-2 overflow-x-auto pb-2">
+                {activeCategoryChoices.map((cat) => {
+                  const active = selectedCategory === cat;
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setSelectedCategory(cat)}
+                      className={`px-3.5 py-2 min-h-[40px] text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 ${
+                        active
+                          ? activeTab === 'nepal'
+                            ? 'bg-[#991B1B] text-white border-transparent'
+                            : 'bg-[#2C4A6E] text-white border-transparent'
+                          : 'bg-[#FFFFFF] dark:bg-[#191715] text-[#44403C] dark:text-[#D6D3D1] border-[#E3DDD3] dark:border-[#2E2A26] hover:border-current'
+                      }`}
+                    >
+                      {cat === 'all' ? 'All Desks' : cat}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {sectionFilteredArticles.length === 0 ? (
+                <div className="my-8 p-8 rounded-xl border border-dashed border-[#D6CEBE] dark:border-[#3A3530] text-center">
+                  <p className="font-editorial text-lg font-semibold">No matching stories in this desk</p>
+                  <p className="mt-1.5 text-xs text-[#57534E] dark:text-[#A8A29E]">
+                    Select All Desks or clear the search query to browse every story.
+                  </p>
+                </div>
+              ) : (
+                <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-x-10">
+                  {sectionFilteredArticles.map((art) => (
+                    <ArticleCard
+                      key={art.id}
+                      article={art}
+                      isSaved={savedIds.has(art.id)}
+                      onOpen={setActiveArticle}
+                      onToggleSave={handleToggleSave}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+          </section>
+        )}
+      </main>
+
+      {/* Quiet Editorial Footer */}
+      <footer className="border-t border-[#E3DDD3] dark:border-[#2E2A26] py-6 px-5 sm:px-8 lg:px-12 text-xs text-[#57534E] dark:text-[#A8A29E]">
+        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3">
+          <p className="font-editorial text-sm text-[#1C1917] dark:text-[#F4F1EA]">
+            Prek&apos;s News Updater — Personal Bilingual Digital Magazine
+          </p>
+          <p className="font-tabular">Hourly RSS Sync · Offline Vault Ready</p>
+        </div>
+      </footer>
+
+      {/* Mobile Bottom Thumb-Zone Tab Bar (md:hidden) */}
+      <nav
+        aria-label="Mobile navigation"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-30 h-15 bg-[#FAF9F6]/95 dark:bg-[#121110]/95 backdrop-blur-md border-t border-[#E3DDD3] dark:border-[#2E2A26] grid grid-cols-5 items-center"
+      >
+        {(
+          [
+            ['home', 'Home', Home],
+            ['top15', 'Top 15', ListOrdered],
+            ['nepal', 'नेपाल', Newspaper],
+            ['international', 'World', Globe2],
+            ['study', 'Study', BookOpen],
+          ] as const
+        ).map(([tabKey, label, Icon]) => {
+          const active = activeTab === tabKey;
+          return (
+            <button
+              key={tabKey}
+              type="button"
+              onClick={() => handleSelectTab(tabKey)}
+              className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors ${
+                active
+                  ? 'text-[#991B1B] dark:text-[#F87171] font-semibold'
+                  : 'text-[#57534E] dark:text-[#A8A29E]'
+              }`}
+            >
+              <Icon className="w-5 h-5" aria-hidden="true" />
+              <span>{label}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Right Slide-Over Distraction-Free Reader Pane */}
+      <ArticleReaderModal
+        article={activeArticle}
+        isSaved={activeArticle ? savedIds.has(activeArticle.id) : false}
+        existingNote={
+          activeArticle ? studyNotes.find((n) => n.articleId === activeArticle.id) : undefined
+        }
+        onClose={() => setActiveArticle(null)}
+        onToggleSave={handleToggleSave}
+        onSaveNote={handleSaveNote}
+      />
+
+      {/* Offline Status Toast */}
+      <OfflineIndicator />
+    </div>
+  );
+}

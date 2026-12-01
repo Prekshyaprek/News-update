@@ -1,0 +1,8 @@
+{
+  "name": "The Himalayan Dispatch",
+  "description": "Personal mobile-first Nepali and international news aggregator, daily Top 10 briefing, academic study desk, and publishing studio with Bikram Sambat & Gregorian dates.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
