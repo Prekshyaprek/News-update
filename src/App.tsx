@@ -60,6 +60,7 @@ export default function App() {
 
   const [loading, setLoading] = useState(true);
   const [isSyncing, setIsSyncing] = useState(false);
+  const [fetchError, setFetchError] = useState<string | null>(null);
 
   const [selectedCategory, setSelectedCategory] = useState<NewsCategory | 'all'>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -98,6 +99,11 @@ export default function App() {
       setBreakingItems(nextBreaking);
       setFeeds(nextFeeds);
       setSyncMeta(nextMeta);
+      setFetchError(
+        nextArticles.length === 0
+          ? 'No headlines were returned from the feed server yet. Tap Sync Live Feeds to fetch now.'
+          : null,
+      );
       await saveOfflineFeedSnapshot(nextArticles, nextMeta);
 
       if (quizRes.ok) {
@@ -125,6 +131,11 @@ export default function App() {
           })),
         );
         if (snapshot.syncMeta) setSyncMeta(snapshot.syncMeta);
+        setFetchError(null);
+      } else {
+        setFetchError(
+          'Unable to reach the live news feed service right now. Check your connection and tap Retry Sync.',
+        );
       }
     } finally {
       setLoading(false);
@@ -167,9 +178,15 @@ export default function App() {
   const handleSyncNow = async () => {
     if (!isOnline) return;
     setIsSyncing(true);
+    setFetchError(null);
     try {
-      await fetch('/api/sync', {method: 'POST'});
+      const res = await fetch('/api/sync', {method: 'POST'});
+      if (!res.ok) {
+        throw new Error('Sync failed');
+      }
       await fetchEditionData();
+    } catch {
+      setFetchError('Live feed sync could not complete. Please tap Retry Sync.');
     } finally {
       setIsSyncing(false);
     }
@@ -331,6 +348,9 @@ export default function App() {
         {activeTab === 'top15' ? (
           <TopFifteenBriefing
             topFifteen={topFifteen}
+            loading={loading}
+            isSyncing={isSyncing}
+            onRetrySync={handleSyncNow}
             savedIds={savedIds}
             onOpenArticle={setActiveArticle}
             onToggleSave={handleToggleSave}
@@ -394,6 +414,22 @@ export default function App() {
               </div>
             </div>
 
+            {fetchError && articles.length === 0 && !loading && (
+              <div className="mt-6 rounded-xl border border-[#EAD4D0] dark:border-[#392222] bg-[#FCF5F4] dark:bg-[#1B1313] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <p className="text-xs sm:text-sm text-[#991B1B] dark:text-[#FCA5A5] font-medium">
+                  {fetchError}
+                </p>
+                <button
+                  type="button"
+                  onClick={handleSyncNow}
+                  disabled={isSyncing}
+                  className="px-4 py-2 min-h-[38px] text-xs font-semibold rounded-md bg-[#991B1B] text-white hover:opacity-90 disabled:opacity-60 whitespace-nowrap shrink-0"
+                >
+                  {isSyncing ? 'Syncing Feeds...' : 'Retry Sync'}
+                </button>
+              </div>
+            )}
+
             {loading ? (
               <div className="py-16 text-center text-sm text-[#57534E] dark:text-[#A8A29E]">
                 Loading today&apos;s edition...
@@ -402,6 +438,9 @@ export default function App() {
               <FrontPageMagazine
                 nepalArticles={nepalAllArticles}
                 intlArticles={intlAllArticles}
+                loading={loading}
+                isSyncing={isSyncing}
+                onRetrySync={handleSyncNow}
                 savedIds={savedIds}
                 onOpenArticle={setActiveArticle}
                 onToggleSave={handleToggleSave}
@@ -481,12 +520,29 @@ export default function App() {
                 })}
               </div>
 
-              {sectionFilteredArticles.length === 0 ? (
-                <div className="my-8 p-8 rounded-xl border border-dashed border-[#D6CEBE] dark:border-[#3A3530] text-center">
-                  <p className="font-editorial text-lg font-semibold">No matching stories in this desk</p>
-                  <p className="mt-1.5 text-xs text-[#57534E] dark:text-[#A8A29E]">
-                    Select All Desks or clear the search query to browse every story.
+              {loading || isSyncing ? (
+                <div className="my-8 p-8 text-center text-sm text-[#57534E] dark:text-[#A8A29E]">
+                  {activeTab === 'nepal' ? 'नेपाली समाचार लोड हुँदैछ...' : 'Loading global dispatches...'}
+                </div>
+              ) : sectionFilteredArticles.length === 0 ? (
+                <div className="my-8 p-8 rounded-xl border border-dashed border-[#D6CEBE] dark:border-[#3A3530] text-center space-y-3">
+                  <p className="font-editorial text-lg font-semibold">
+                    {articles.length === 0 ? 'No stories synced yet' : 'No matching stories in this desk'}
                   </p>
+                  <p className="text-xs text-[#57534E] dark:text-[#A8A29E]">
+                    {articles.length === 0
+                      ? 'Tap Sync Live Feeds to pull the latest headlines.'
+                      : 'Select All Desks or clear the search query to browse every story.'}
+                  </p>
+                  {articles.length === 0 && (
+                    <button
+                      type="button"
+                      onClick={handleSyncNow}
+                      className="px-4 py-2 min-h-[38px] text-xs font-semibold rounded-md bg-[#991B1B] text-white hover:opacity-90"
+                    >
+                      Sync Live Feeds
+                    </button>
+                  )}
                 </div>
               ) : (
                 <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-x-10">

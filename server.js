@@ -1,10 +1,15 @@
 // server.ts
-import crypto3 from "crypto";
-import express from "express";
+import express2 from "express";
 import fs2 from "fs";
 import http from "http";
 import path2 from "path";
 import { createServer as createViteServer } from "vite";
+
+// server/app.ts
+import express from "express";
+
+// server/apiHandler.ts
+import crypto3 from "crypto";
 
 // src/types/news.ts
 var NEPAL_CATEGORIES = [
@@ -32,8 +37,11 @@ import crypto from "crypto";
 // server/store.ts
 import fs from "fs";
 import path from "path";
+import { getStore } from "@netlify/blobs";
 var DATA_DIR = path.resolve(process.cwd(), "data");
 var STORE_PATH = path.join(DATA_DIR, "store.json");
+var NETLIFY_STORE_NAME = "prek-news-store";
+var NETLIFY_BLOB_KEY = "dispatch-state";
 var DEFAULT_FEEDS = [
   // --- Nepali National News Channels (Devanagari Headings) ---
   {
@@ -312,63 +320,135 @@ function createDefaultStore() {
     adminCredential: null
   };
 }
-var cachedStore = null;
-function loadStore() {
-  if (cachedStore) return cachedStore;
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
+function normalizeParsedStore(parsed) {
+  const defaults = createDefaultStore();
+  if (!parsed || typeof parsed !== "object") return defaults;
+  return {
+    articles: Array.isArray(parsed.articles) ? parsed.articles : [],
+    feeds: Array.isArray(parsed.feeds) && parsed.feeds.length > 0 ? parsed.feeds : defaults.feeds,
+    syncMeta: {
+      ...defaults.syncMeta,
+      ...parsed.syncMeta || {},
+      isSyncing: false
+    },
+    adminCredential: parsed.adminCredential ?? null,
+    sessionSecret: typeof parsed.sessionSecret === "string" ? parsed.sessionSecret : void 0
+  };
+}
+function hasNetlifyBlobsContext() {
+  const netlifyGlobal = globalThis.Netlify;
+  return Boolean(
+    globalThis.netlifyBlobsContext || process.env.NETLIFY_BLOBS_CONTEXT || netlifyGlobal?.env?.get?.("NETLIFY_BLOBS_CONTEXT")
+  );
+}
+function isServerlessEnv() {
+  return Boolean(
+    hasNetlifyBlobsContext() || globalThis.Netlify || process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.AWS_EXECUTION_ENV
+  );
+}
+var memoryCachedStore = null;
+async function loadStore() {
+  if (hasNetlifyBlobsContext()) {
+    try {
+      const blobStore = getStore(NETLIFY_STORE_NAME);
+      const parsed = await blobStore.get(NETLIFY_BLOB_KEY, {
+        type: "json"
+      });
+      if (parsed) {
+        const normalized = normalizeParsedStore(parsed);
+        memoryCachedStore = normalized;
+        return normalized;
+      }
+      if (memoryCachedStore) return memoryCachedStore;
+      memoryCachedStore = createDefaultStore();
+      return memoryCachedStore;
+    } catch (err) {
+      console.error("Netlify Blobs read error, using memory/default store:", err);
+      if (memoryCachedStore) return memoryCachedStore;
+      memoryCachedStore = createDefaultStore();
+      return memoryCachedStore;
+    }
   }
-  if (!fs.existsSync(STORE_PATH)) {
-    cachedStore = createDefaultStore();
-    saveStore(cachedStore);
-    return cachedStore;
+  if (isServerlessEnv()) {
+    if (!memoryCachedStore) {
+      memoryCachedStore = createDefaultStore();
+    }
+    return memoryCachedStore;
   }
+  if (memoryCachedStore) return memoryCachedStore;
   try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    if (!fs.existsSync(STORE_PATH)) {
+      memoryCachedStore = createDefaultStore();
+      await saveStore(memoryCachedStore);
+      return memoryCachedStore;
+    }
     const raw = fs.readFileSync(STORE_PATH, "utf-8");
     const parsed = JSON.parse(raw);
-    const defaults = createDefaultStore();
-    cachedStore = {
-      articles: Array.isArray(parsed.articles) ? parsed.articles : [],
-      feeds: Array.isArray(parsed.feeds) && parsed.feeds.length > 0 ? parsed.feeds : defaults.feeds,
-      syncMeta: {
-        ...defaults.syncMeta,
-        ...parsed.syncMeta || {},
-        isSyncing: false
-      },
-      adminCredential: parsed.adminCredential ?? null
-    };
-    return cachedStore;
-  } catch {
-    cachedStore = createDefaultStore();
-    saveStore(cachedStore);
-    return cachedStore;
+    memoryCachedStore = normalizeParsedStore(parsed);
+    return memoryCachedStore;
+  } catch (err) {
+    console.error("Local store read error, using memory fallback:", err);
+    memoryCachedStore = createDefaultStore();
+    return memoryCachedStore;
   }
 }
-function saveStore(store) {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
+async function saveStore(store) {
   store.syncMeta.totalArticles = store.articles.length;
-  cachedStore = store;
-  const tmpPath = `${STORE_PATH}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(store, null, 2), "utf-8");
-  fs.renameSync(tmpPath, STORE_PATH);
+  memoryCachedStore = store;
+  if (hasNetlifyBlobsContext()) {
+    try {
+      const blobStore = getStore(NETLIFY_STORE_NAME);
+      await blobStore.setJSON(NETLIFY_BLOB_KEY, store);
+    } catch (err) {
+      console.error("Netlify Blobs write error (kept in memory):", err);
+    }
+    return;
+  }
+  if (isServerlessEnv()) {
+    return;
+  }
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    const tmpPath = `${STORE_PATH}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(store, null, 2), "utf-8");
+    fs.renameSync(tmpPath, STORE_PATH);
+  } catch (err) {
+    console.error("Local store write error (kept in memory):", err);
+  }
 }
 
 // server/auth.ts
 var EPHEMERAL_SESSION_SECRET = crypto.randomBytes(32).toString("hex");
-function getSessionSecret() {
-  return process.env.SESSION_SECRET?.trim() || EPHEMERAL_SESSION_SECRET;
+async function getSessionSecret() {
+  const envSecret = process.env.SESSION_SECRET?.trim();
+  if (envSecret) return envSecret;
+  try {
+    const store = await loadStore();
+    if (store.sessionSecret && store.sessionSecret.length >= 32) {
+      return store.sessionSecret;
+    }
+    const generated = crypto.randomBytes(32).toString("hex");
+    store.sessionSecret = generated;
+    await saveStore(store);
+    return generated;
+  } catch {
+    return EPHEMERAL_SESSION_SECRET;
+  }
 }
 function getEnvAdminPasscode() {
   const val = process.env.ADMIN_PASSCODE?.trim();
   return val && val.length > 0 ? val : null;
 }
-function isAdminConfigured() {
+async function isAdminConfigured() {
   if (getEnvAdminPasscode()) {
     return { configured: true, envManaged: true };
   }
-  const store = loadStore();
+  const store = await loadStore();
   return { configured: Boolean(store.adminCredential), envManaged: false };
 }
 function hashPasscode(passcode, saltHex) {
@@ -382,7 +462,7 @@ function verifyPasscodeAgainstHash(passcode, salt, expectedHashHex) {
   if (derived.length !== expected.length) return false;
   return crypto.timingSafeEqual(derived, expected);
 }
-function verifyAdminPasscode(candidate) {
+async function verifyAdminPasscode(candidate) {
   const envPass = getEnvAdminPasscode();
   if (envPass) {
     const a = Buffer.from(candidate, "utf-8");
@@ -390,7 +470,7 @@ function verifyAdminPasscode(candidate) {
     if (a.length !== b.length) return false;
     return crypto.timingSafeEqual(a, b);
   }
-  const store = loadStore();
+  const store = await loadStore();
   if (!store.adminCredential) return false;
   return verifyPasscodeAgainstHash(
     candidate,
@@ -398,9 +478,9 @@ function verifyAdminPasscode(candidate) {
     store.adminCredential.hash
   );
 }
-function claimFirstAdminPasscode(passcode) {
+async function claimFirstAdminPasscode(passcode) {
   if (getEnvAdminPasscode()) return false;
-  const store = loadStore();
+  const store = await loadStore();
   if (store.adminCredential) return false;
   const { salt, hash } = hashPasscode(passcode);
   store.adminCredential = {
@@ -408,24 +488,26 @@ function claimFirstAdminPasscode(passcode) {
     hash,
     claimedAt: (/* @__PURE__ */ new Date()).toISOString()
   };
-  saveStore(store);
+  await saveStore(store);
   return true;
 }
-function issueSessionToken() {
+async function issueSessionToken() {
+  const secret = await getSessionSecret();
   const payload = {
     role: "admin",
     exp: Date.now() + 24 * 60 * 60 * 1e3
   };
   const encoded = Buffer.from(JSON.stringify(payload), "utf-8").toString("base64url");
-  const sig = crypto.createHmac("sha256", getSessionSecret()).update(encoded).digest("base64url");
+  const sig = crypto.createHmac("sha256", secret).update(encoded).digest("base64url");
   return `${encoded}.${sig}`;
 }
-function verifySessionToken(token) {
+async function verifySessionToken(token) {
   const parts = token.split(".");
   if (parts.length !== 2) return false;
   const [encoded, sig] = parts;
   if (!encoded || !sig) return false;
-  const expectedSig = crypto.createHmac("sha256", getSessionSecret()).update(encoded).digest("base64url");
+  const secret = await getSessionSecret();
+  const expectedSig = crypto.createHmac("sha256", secret).update(encoded).digest("base64url");
   const sigBuf = Buffer.from(sig, "utf-8");
   const expectedBuf = Buffer.from(expectedSig, "utf-8");
   if (sigBuf.length !== expectedBuf.length) return false;
@@ -437,18 +519,30 @@ function verifySessionToken(token) {
     return false;
   }
 }
-function requireAdminAuth(req, res, next) {
-  const authHeader = req.headers.authorization;
+async function verifyBearerAuth(req) {
+  const authHeader = req.headers.get("authorization");
   if (!authHeader || !authHeader.startsWith("Bearer ")) {
-    res.status(401).json({ error: "Admin sign-in required." });
-    return;
+    return globalThis.Response.json(
+      { error: "Admin sign-in required." },
+      { status: 401, headers: { "Cache-Control": "no-store" } }
+    );
   }
   const token = authHeader.slice("Bearer ".length).trim();
-  if (!verifySessionToken(token)) {
-    res.status(401).json({ error: "Session expired or invalid. Please sign in again." });
-    return;
+  try {
+    const valid = await verifySessionToken(token);
+    if (!valid) {
+      return globalThis.Response.json(
+        { error: "Session expired or invalid. Please sign in again." },
+        { status: 401, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+    return null;
+  } catch {
+    return globalThis.Response.json(
+      { error: "Session verification failed." },
+      { status: 401, headers: { "Cache-Control": "no-store" } }
+    );
   }
-  next();
 }
 
 // server/rssService.ts
@@ -456,8 +550,9 @@ import crypto2 from "crypto";
 import dns from "dns/promises";
 import net from "net";
 import Parser from "rss-parser";
+var BUILTIN_FEED_URLS = new Set(DEFAULT_FEEDS.map((f) => f.url));
 var parser = new Parser({
-  timeout: 9e3,
+  timeout: 4500,
   headers: {
     "User-Agent": "PrekNewsUpdaterRSS/1.0 (+personal-news-aggregator)",
     Accept: "application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9"
@@ -625,14 +720,28 @@ function computeReadTime(text) {
 function makeStableId(feedId, linkOrTitle) {
   return "rss-" + crypto2.createHash("sha1").update(`${feedId}:${linkOrTitle}`).digest("hex").slice(0, 14);
 }
-async function fetchSingleFeed(feed) {
-  const urlCheck = await validatePublicHttpUrl(feed.url);
-  if (!urlCheck.ok) {
-    return { articles: [], error: urlCheck.reason };
+async function fetchSingleFeed(feed, perFeedTimeoutMs) {
+  let targetUrl = feed.url.trim();
+  if (BUILTIN_FEED_URLS.has(feed.url)) {
+    try {
+      const parsed = new URL(targetUrl);
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+        return { articles: [], error: "Invalid protocol" };
+      }
+      targetUrl = parsed.toString();
+    } catch {
+      return { articles: [], error: "Invalid feed URL" };
+    }
+  } else {
+    const urlCheck = await validatePublicHttpUrl(feed.url);
+    if (!urlCheck.ok) {
+      return { articles: [], error: urlCheck.reason };
+    }
+    targetUrl = urlCheck.url.toString();
   }
   try {
-    const response = await fetch(urlCheck.url.toString(), {
-      signal: AbortSignal.timeout(9e3),
+    const response = await fetch(targetUrl, {
+      signal: AbortSignal.timeout(perFeedTimeoutMs),
       headers: {
         "User-Agent": "PrekNewsUpdaterRSS/1.0 (+personal-news-aggregator)",
         Accept: "application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9"
@@ -643,7 +752,7 @@ async function fetchSingleFeed(feed) {
     }
     const xml = await response.text();
     const parsed = await parser.parseString(xml);
-    const items = (parsed.items || []).slice(0, 16);
+    const items = (parsed.items || []).slice(0, 15);
     const mapped = [];
     for (const item of items) {
       const title = decodeHtmlEntities((item.title || "").replace(/\s+/g, " ").trim());
@@ -776,23 +885,19 @@ function assignDailyTopFifteen(articles) {
   });
 }
 var activeSyncPromise = null;
-async function runRssSync() {
+async function runRssSync(perFeedTimeoutMs = 3e3) {
   if (activeSyncPromise) {
-    await activeSyncPromise;
-    const current = loadStore();
-    return { added: 0, total: current.articles.length };
+    return activeSyncPromise;
   }
-  const store = loadStore();
-  store.syncMeta.isSyncing = true;
-  saveStore(store);
-  let addedCount = 0;
   activeSyncPromise = (async () => {
+    const store = await loadStore();
+    let addedCount = 0;
     try {
       const enabledFeeds = store.feeds.filter((f) => f.enabled);
       const results = await Promise.all(
         enabledFeeds.map(async (feed) => ({
           feed,
-          result: await fetchSingleFeed(feed)
+          result: await fetchSingleFeed(feed, perFeedTimeoutMs)
         }))
       );
       const nowIso = (/* @__PURE__ */ new Date()).toISOString();
@@ -837,25 +942,33 @@ async function runRssSync() {
       store.syncMeta.nextSyncAt = new Date(
         Date.now() + store.syncMeta.syncIntervalMinutes * 60 * 1e3
       ).toISOString();
-    } finally {
       store.syncMeta.isSyncing = false;
-      saveStore(store);
+      await saveStore(store);
+      return { added: addedCount, total: store.articles.length };
+    } finally {
       activeSyncPromise = null;
     }
   })();
-  await activeSyncPromise;
-  return { added: addedCount, total: loadStore().articles.length };
+  return activeSyncPromise;
 }
-function recalculateTopFifteen() {
-  const store = loadStore();
+async function recalculateTopFifteen() {
+  const store = await loadStore();
   store.articles = assignDailyTopFifteen(store.articles);
-  saveStore(store);
+  await saveStore(store);
 }
 
-// server.ts
-var PORT = 3e3;
-var HOURLY_MS = 60 * 60 * 1e3;
+// server/apiHandler.ts
+var STALE_SYNC_MS = 55 * 60 * 1e3;
+var MAX_JSON_BODY_BYTES = 1024 * 1024;
 var lastManualSyncAt = 0;
+function jsonResponse(body, status = 200) {
+  return Response.json(body, {
+    status,
+    headers: {
+      "Cache-Control": "no-store"
+    }
+  });
+}
 function isValidSection(val) {
   return val === "nepal" || val === "international";
 }
@@ -891,272 +1004,373 @@ function generateQuizFromArticles(articles) {
   }
   return questions;
 }
-async function startServer() {
+async function parseJsonBody(req) {
+  const raw = await req.text();
+  if (!raw) return {};
+  if (Buffer.byteLength(raw, "utf-8") > MAX_JSON_BODY_BYTES) {
+    throw new Error("PAYLOAD_TOO_LARGE");
+  }
+  const parsed = JSON.parse(raw);
+  if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+    return parsed;
+  }
+  return {};
+}
+function normalizeApiPath(rawUrl) {
+  const url = new URL(rawUrl, "http://localhost");
+  let pathname = url.pathname;
+  if (pathname.startsWith("/.netlify/functions/api")) {
+    pathname = "/api" + pathname.slice("/.netlify/functions/api".length);
+  }
+  if (pathname.length > 1 && pathname.endsWith("/")) {
+    pathname = pathname.slice(0, -1);
+  }
+  return { pathname, searchParams: url.searchParams };
+}
+async function handleApiRequest(req) {
+  const method = req.method.toUpperCase();
+  const { pathname, searchParams } = normalizeApiPath(req.url);
+  try {
+    if (method === "GET" && pathname === "/api/news") {
+      let store = await loadStore();
+      const lastSyncTime = store.syncMeta.lastSyncedAt ? new Date(store.syncMeta.lastSyncedAt).getTime() : 0;
+      const isStale = !lastSyncTime || Date.now() - lastSyncTime > STALE_SYNC_MS;
+      if (store.articles.length === 0 || isStale) {
+        await runRssSync(3e3);
+        store = await loadStore();
+      }
+      const section = searchParams.get("section") || "all";
+      const category = searchParams.get("category") || "all";
+      const query = (searchParams.get("q") || "").trim().toLowerCase();
+      let filtered = store.articles;
+      if (section === "nepal" || section === "international") {
+        filtered = filtered.filter((a) => a.section === section);
+      }
+      if (category !== "all") {
+        filtered = filtered.filter((a) => a.category === category);
+      }
+      if (query) {
+        filtered = filtered.filter(
+          (a) => a.title.toLowerCase().includes(query) || a.titleNe && a.titleNe.toLowerCase().includes(query) || a.summary.toLowerCase().includes(query) || a.sourceName.toLowerCase().includes(query) || a.category.toLowerCase().includes(query)
+        );
+      }
+      const topFifteen = store.articles.filter((a) => a.isTopFifteen).sort((a, b) => (a.topFifteenRank ?? 99) - (b.topFifteenRank ?? 99)).slice(0, 15);
+      const breaking = store.articles.filter((a) => a.isBreaking || a.isTopFifteen).slice(0, 10).map((a) => ({
+        id: a.id,
+        title: a.title,
+        section: a.section,
+        sourceName: a.sourceName
+      }));
+      return jsonResponse({
+        articles: filtered,
+        topFifteen,
+        breaking,
+        syncMeta: store.syncMeta,
+        feeds: store.feeds
+      });
+    }
+    if (method === "GET" && pathname === "/api/quiz") {
+      try {
+        const store = await loadStore();
+        const questions = generateQuizFromArticles(store.articles);
+        return jsonResponse({ questions });
+      } catch {
+        return jsonResponse({ questions: [] });
+      }
+    }
+    if (method === "POST" && pathname === "/api/sync") {
+      const now = Date.now();
+      if (now - lastManualSyncAt < 1e4) {
+        const store2 = await loadStore();
+        return jsonResponse({
+          added: 0,
+          total: store2.articles.length,
+          syncMeta: store2.syncMeta,
+          feeds: store2.feeds,
+          throttled: true
+        });
+      }
+      lastManualSyncAt = now;
+      const summary = await runRssSync(3200);
+      const store = await loadStore();
+      return jsonResponse({
+        ...summary,
+        total: store.articles.length,
+        syncMeta: store.syncMeta,
+        feeds: store.feeds
+      });
+    }
+    if (method === "GET" && pathname === "/api/auth/status") {
+      const status = await isAdminConfigured();
+      return jsonResponse(status);
+    }
+    if (method === "POST" && pathname === "/api/auth/setup") {
+      const body = await parseJsonBody(req);
+      const passcode = typeof body.passcode === "string" ? body.passcode.trim() : "";
+      if (passcode.length < 6) {
+        return jsonResponse({ error: "Passcode must be at least 6 characters." }, 400);
+      }
+      const ok = await claimFirstAdminPasscode(passcode);
+      if (!ok) {
+        return jsonResponse({ error: "Admin passcode is already configured." }, 409);
+      }
+      const token = await issueSessionToken();
+      return jsonResponse({ token }, 201);
+    }
+    if (method === "POST" && pathname === "/api/auth/login") {
+      const body = await parseJsonBody(req);
+      const passcode = typeof body.passcode === "string" ? body.passcode.trim() : "";
+      if (!passcode) {
+        return jsonResponse({ error: "Passcode is required." }, 400);
+      }
+      const valid = await verifyAdminPasscode(passcode);
+      if (!valid) {
+        return jsonResponse({ error: "Invalid passcode." }, 401);
+      }
+      const token = await issueSessionToken();
+      return jsonResponse({ token });
+    }
+    if (method === "POST" && pathname === "/api/articles") {
+      const authError = await verifyBearerAuth(req);
+      if (authError) return authError;
+      const body = await parseJsonBody(req);
+      const title = typeof body.title === "string" ? body.title.trim() : "";
+      const summary = typeof body.summary === "string" ? body.summary.trim() : "";
+      const articleBody = typeof body.body === "string" ? body.body.trim() : "";
+      const section = body.section;
+      const category = body.category;
+      if (!title || title.length > 240) {
+        return jsonResponse({ error: "A concise headline (1\u2013240 characters) is required." }, 400);
+      }
+      if (!isValidSection(section) || !isValidCategory(section, category)) {
+        return jsonResponse({ error: "Valid section and category are required." }, 400);
+      }
+      if (!summary && !articleBody) {
+        return jsonResponse({ error: "Provide a summary or article body." }, 400);
+      }
+      const sourceUrl = typeof body.sourceUrl === "string" && /^https?:\/\//i.test(body.sourceUrl.trim()) ? body.sourceUrl.trim() : void 0;
+      const fullText = articleBody || summary;
+      const words = fullText.split(/\s+/).filter(Boolean).length;
+      const newArticle = {
+        id: `manual-${crypto3.randomUUID().slice(0, 10)}`,
+        title,
+        titleNe: typeof body.titleNe === "string" && body.titleNe.trim() ? body.titleNe.trim() : void 0,
+        summary: summary || (fullText.length > 240 ? `${fullText.slice(0, 237)}...` : fullText),
+        body: fullText,
+        section,
+        category,
+        sourceName: typeof body.sourceName === "string" && body.sourceName.trim() ? body.sourceName.trim() : "Editorial Desk",
+        sourceUrl,
+        author: typeof body.author === "string" && body.author.trim() ? body.author.trim() : "Personal Desk",
+        language: body.language === "ne" || body.language === "bilingual" || body.language === "en" ? body.language : /[\u0900-\u097F]/.test(title) ? "ne" : "en",
+        publishedAt: (/* @__PURE__ */ new Date()).toISOString(),
+        readTimeMinutes: Math.max(1, Math.ceil(words / 180)),
+        isManual: true,
+        isTopFifteen: Boolean(body.isTopFifteen),
+        isBreaking: Boolean(body.isBreaking),
+        academicTakeaway: typeof body.academicTakeaway === "string" && body.academicTakeaway.trim() ? body.academicTakeaway.trim() : void 0,
+        legalReference: typeof body.legalReference === "string" && body.legalReference.trim() ? body.legalReference.trim() : void 0
+      };
+      const store = await loadStore();
+      store.articles.unshift(newArticle);
+      await saveStore(store);
+      await recalculateTopFifteen();
+      return jsonResponse({ article: newArticle }, 201);
+    }
+    if (method === "PUT" && pathname.startsWith("/api/articles/")) {
+      const authError = await verifyBearerAuth(req);
+      if (authError) return authError;
+      const id = decodeURIComponent(pathname.slice("/api/articles/".length));
+      const store = await loadStore();
+      const idx = store.articles.findIndex((a) => a.id === id);
+      if (idx === -1) {
+        return jsonResponse({ error: "Article not found." }, 404);
+      }
+      const existing = store.articles[idx];
+      const body = await parseJsonBody(req);
+      const nextSection = isValidSection(body.section) ? body.section : existing.section;
+      const nextCategory = isValidCategory(nextSection, body.category) ? body.category : existing.category;
+      const updated = {
+        ...existing,
+        title: typeof body.title === "string" && body.title.trim() ? body.title.trim() : existing.title,
+        titleNe: typeof body.titleNe === "string" ? body.titleNe.trim() || void 0 : existing.titleNe,
+        summary: typeof body.summary === "string" && body.summary.trim() ? body.summary.trim() : existing.summary,
+        body: typeof body.body === "string" && body.body.trim() ? body.body.trim() : existing.body,
+        section: nextSection,
+        category: nextCategory,
+        isTopFifteen: typeof body.isTopFifteen === "boolean" ? body.isTopFifteen : existing.isTopFifteen,
+        isBreaking: typeof body.isBreaking === "boolean" ? body.isBreaking : existing.isBreaking,
+        academicTakeaway: typeof body.academicTakeaway === "string" ? body.academicTakeaway.trim() || void 0 : existing.academicTakeaway,
+        legalReference: typeof body.legalReference === "string" ? body.legalReference.trim() || void 0 : existing.legalReference
+      };
+      store.articles[idx] = updated;
+      await saveStore(store);
+      await recalculateTopFifteen();
+      return jsonResponse({ article: updated });
+    }
+    if (method === "DELETE" && pathname.startsWith("/api/articles/")) {
+      const authError = await verifyBearerAuth(req);
+      if (authError) return authError;
+      const id = decodeURIComponent(pathname.slice("/api/articles/".length));
+      const store = await loadStore();
+      const prevLen = store.articles.length;
+      store.articles = store.articles.filter((a) => a.id !== id);
+      if (store.articles.length === prevLen) {
+        return jsonResponse({ error: "Article not found." }, 404);
+      }
+      await saveStore(store);
+      await recalculateTopFifteen();
+      return jsonResponse({ deleted: true });
+    }
+    if (method === "POST" && pathname === "/api/feeds") {
+      const authError = await verifyBearerAuth(req);
+      if (authError) return authError;
+      const body = await parseJsonBody(req);
+      const name = typeof body.name === "string" ? body.name.trim() : "";
+      const rawUrl = typeof body.url === "string" ? body.url.trim() : "";
+      const section = body.section;
+      const defaultCategory = body.defaultCategory;
+      const language = body.language === "ne" ? "ne" : "en";
+      if (!name || !rawUrl) {
+        return jsonResponse({ error: "Feed name and RSS URL are required." }, 400);
+      }
+      if (!isValidSection(section) || !isValidCategory(section, defaultCategory)) {
+        return jsonResponse({ error: "Valid section and default category are required." }, 400);
+      }
+      const urlCheck = await validatePublicHttpUrl(rawUrl);
+      if (!urlCheck.ok) {
+        return jsonResponse({ error: urlCheck.reason }, 400);
+      }
+      const store = await loadStore();
+      const duplicate = store.feeds.some(
+        (f) => f.url.toLowerCase() === urlCheck.url.toString().toLowerCase()
+      );
+      if (duplicate) {
+        return jsonResponse({ error: "This RSS feed URL is already registered." }, 409);
+      }
+      const newFeed = {
+        id: `feed-${crypto3.randomUUID().slice(0, 8)}`,
+        name,
+        url: urlCheck.url.toString(),
+        section,
+        defaultCategory,
+        language,
+        enabled: true,
+        lastStatus: "pending"
+      };
+      store.feeds.push(newFeed);
+      await saveStore(store);
+      return jsonResponse({ feed: newFeed }, 201);
+    }
+    if (method === "PATCH" && pathname.startsWith("/api/feeds/")) {
+      const authError = await verifyBearerAuth(req);
+      if (authError) return authError;
+      const id = decodeURIComponent(pathname.slice("/api/feeds/".length));
+      const store = await loadStore();
+      const feed = store.feeds.find((f) => f.id === id);
+      if (!feed) {
+        return jsonResponse({ error: "Feed not found." }, 404);
+      }
+      const body = await parseJsonBody(req);
+      if (typeof body.enabled === "boolean") {
+        feed.enabled = body.enabled;
+      }
+      await saveStore(store);
+      return jsonResponse({ feed });
+    }
+    if (method === "DELETE" && pathname.startsWith("/api/feeds/")) {
+      const authError = await verifyBearerAuth(req);
+      if (authError) return authError;
+      const id = decodeURIComponent(pathname.slice("/api/feeds/".length));
+      const store = await loadStore();
+      const before = store.feeds.length;
+      store.feeds = store.feeds.filter((f) => f.id !== id);
+      if (store.feeds.length === before) {
+        return jsonResponse({ error: "Feed not found." }, 404);
+      }
+      await saveStore(store);
+      return jsonResponse({ deleted: true });
+    }
+    return jsonResponse({ error: "API route not found." }, 404);
+  } catch (err) {
+    if (err instanceof Error && err.message === "PAYLOAD_TOO_LARGE") {
+      return jsonResponse({ error: "Request payload too large." }, 413);
+    }
+    if (err instanceof SyntaxError) {
+      return jsonResponse({ error: "Invalid JSON request body." }, 400);
+    }
+    console.error(`Error in ${method} ${pathname}:`, err);
+    return jsonResponse({ error: "Internal server error." }, 500);
+  }
+}
+
+// server/app.ts
+function createApiApp() {
   const app = express();
   app.use(express.json({ limit: "1mb" }));
-  const initialStore = loadStore();
+  app.use(["/api", "/.netlify/functions/api"], async (req, res) => {
+    try {
+      const host = req.headers.host || "localhost";
+      const url = new URL(req.originalUrl, `http://${host}`);
+      const headers = new Headers();
+      for (const [key, value] of Object.entries(req.headers)) {
+        if (typeof value === "string") {
+          headers.set(key, value);
+        } else if (Array.isArray(value)) {
+          headers.set(key, value.join(", "));
+        }
+      }
+      const hasBody = req.method !== "GET" && req.method !== "HEAD";
+      let body;
+      if (hasBody && req.body !== void 0) {
+        body = typeof req.body === "string" ? req.body : JSON.stringify(req.body);
+        headers.delete("content-length");
+      }
+      const webReq = new Request(url.toString(), {
+        method: req.method,
+        headers,
+        body
+      });
+      const webRes = await handleApiRequest(webReq);
+      res.status(webRes.status);
+      webRes.headers.forEach((value, key) => {
+        res.setHeader(key, value);
+      });
+      const text = await webRes.text();
+      res.send(text);
+    } catch (err) {
+      console.error("Express API bridge error:", err);
+      res.status(500).json({ error: "Internal server error." });
+    }
+  });
+  return app;
+}
+
+// server.ts
+var PORT = Number(process.env.PORT) || 3e3;
+var HOURLY_MS = 60 * 60 * 1e3;
+async function startServer() {
+  const app = createApiApp();
+  const initialStore = await loadStore();
   if (!initialStore.syncMeta.nextSyncAt) {
     initialStore.syncMeta.nextSyncAt = new Date(Date.now() + HOURLY_MS).toISOString();
-    saveStore(initialStore);
+    await saveStore(initialStore);
   }
-  runRssSync().catch((err) => {
+  runRssSync(7e3).catch((err) => {
     console.error("Initial RSS sync error:", err);
   });
   const syncTimer = setInterval(() => {
-    runRssSync().catch((err) => {
+    runRssSync(7e3).catch((err) => {
       console.error("Scheduled hourly RSS sync error:", err);
     });
   }, HOURLY_MS);
   syncTimer.unref();
-  app.get("/api/news", (req, res) => {
-    const store = loadStore();
-    const section = typeof req.query.section === "string" ? req.query.section : "all";
-    const category = typeof req.query.category === "string" ? req.query.category : "all";
-    const query = typeof req.query.q === "string" ? req.query.q.trim().toLowerCase() : "";
-    let filtered = store.articles;
-    if (section === "nepal" || section === "international") {
-      filtered = filtered.filter((a) => a.section === section);
-    }
-    if (category !== "all") {
-      filtered = filtered.filter((a) => a.category === category);
-    }
-    if (query) {
-      filtered = filtered.filter(
-        (a) => a.title.toLowerCase().includes(query) || a.titleNe && a.titleNe.toLowerCase().includes(query) || a.summary.toLowerCase().includes(query) || a.sourceName.toLowerCase().includes(query) || a.category.toLowerCase().includes(query)
-      );
-    }
-    const topFifteen = store.articles.filter((a) => a.isTopFifteen).sort((a, b) => (a.topFifteenRank ?? 99) - (b.topFifteenRank ?? 99)).slice(0, 15);
-    const breaking = store.articles.filter((a) => a.isBreaking || a.isTopFifteen).slice(0, 10).map((a) => ({
-      id: a.id,
-      title: a.title,
-      section: a.section,
-      sourceName: a.sourceName
-    }));
-    res.json({
-      articles: filtered,
-      topFifteen,
-      breaking,
-      syncMeta: store.syncMeta,
-      feeds: store.feeds
-    });
-  });
-  app.get("/api/quiz", (_req, res) => {
-    const store = loadStore();
-    const questions = generateQuizFromArticles(store.articles);
-    res.json({ questions });
-  });
-  app.post("/api/sync", async (_req, res) => {
-    const now = Date.now();
-    if (now - lastManualSyncAt < 1e4) {
-      const store2 = loadStore();
-      res.json({
-        added: 0,
-        total: store2.articles.length,
-        syncMeta: store2.syncMeta,
-        feeds: store2.feeds,
-        throttled: true
-      });
-      return;
-    }
-    lastManualSyncAt = now;
-    const summary = await runRssSync();
-    const store = loadStore();
-    res.json({
-      ...summary,
-      syncMeta: store.syncMeta,
-      feeds: store.feeds
-    });
-  });
-  app.get("/api/auth/status", (_req, res) => {
-    res.json(isAdminConfigured());
-  });
-  app.post("/api/auth/setup", (req, res) => {
-    const passcode = typeof req.body?.passcode === "string" ? req.body.passcode.trim() : "";
-    if (passcode.length < 6) {
-      res.status(400).json({ error: "Passcode must be at least 6 characters." });
-      return;
-    }
-    const ok = claimFirstAdminPasscode(passcode);
-    if (!ok) {
-      res.status(409).json({ error: "Admin passcode is already configured." });
-      return;
-    }
-    const token = issueSessionToken();
-    res.status(201).json({ token });
-  });
-  app.post("/api/auth/login", (req, res) => {
-    const passcode = typeof req.body?.passcode === "string" ? req.body.passcode.trim() : "";
-    if (!passcode) {
-      res.status(400).json({ error: "Passcode is required." });
-      return;
-    }
-    if (!verifyAdminPasscode(passcode)) {
-      res.status(401).json({ error: "Invalid passcode." });
-      return;
-    }
-    const token = issueSessionToken();
-    res.json({ token });
-  });
-  app.post("/api/articles", requireAdminAuth, (req, res) => {
-    const body = req.body || {};
-    const title = typeof body.title === "string" ? body.title.trim() : "";
-    const summary = typeof body.summary === "string" ? body.summary.trim() : "";
-    const articleBody = typeof body.body === "string" ? body.body.trim() : "";
-    const section = body.section;
-    const category = body.category;
-    if (!title || title.length > 240) {
-      res.status(400).json({ error: "A concise headline (1\u2013240 characters) is required." });
-      return;
-    }
-    if (!isValidSection(section) || !isValidCategory(section, category)) {
-      res.status(400).json({ error: "Valid section and category are required." });
-      return;
-    }
-    if (!summary && !articleBody) {
-      res.status(400).json({ error: "Provide a summary or article body." });
-      return;
-    }
-    const sourceUrl = typeof body.sourceUrl === "string" && /^https?:\/\//i.test(body.sourceUrl.trim()) ? body.sourceUrl.trim() : void 0;
-    const fullText = articleBody || summary;
-    const words = fullText.split(/\s+/).filter(Boolean).length;
-    const newArticle = {
-      id: `manual-${crypto3.randomUUID().slice(0, 10)}`,
-      title,
-      titleNe: typeof body.titleNe === "string" && body.titleNe.trim() ? body.titleNe.trim() : void 0,
-      summary: summary || (fullText.length > 240 ? `${fullText.slice(0, 237)}...` : fullText),
-      body: fullText,
-      section,
-      category,
-      sourceName: typeof body.sourceName === "string" && body.sourceName.trim() ? body.sourceName.trim() : "Editorial Desk",
-      sourceUrl,
-      author: typeof body.author === "string" && body.author.trim() ? body.author.trim() : "Personal Desk",
-      language: body.language === "ne" || body.language === "bilingual" || body.language === "en" ? body.language : /[\u0900-\u097F]/.test(title) ? "ne" : "en",
-      publishedAt: (/* @__PURE__ */ new Date()).toISOString(),
-      readTimeMinutes: Math.max(1, Math.ceil(words / 180)),
-      isManual: true,
-      isTopFifteen: Boolean(body.isTopFifteen),
-      isBreaking: Boolean(body.isBreaking),
-      academicTakeaway: typeof body.academicTakeaway === "string" && body.academicTakeaway.trim() ? body.academicTakeaway.trim() : void 0,
-      legalReference: typeof body.legalReference === "string" && body.legalReference.trim() ? body.legalReference.trim() : void 0
-    };
-    const store = loadStore();
-    store.articles.unshift(newArticle);
-    saveStore(store);
-    recalculateTopFifteen();
-    res.status(201).json({ article: newArticle });
-  });
-  app.put("/api/articles/:id", requireAdminAuth, (req, res) => {
-    const store = loadStore();
-    const idx = store.articles.findIndex((a) => a.id === req.params.id);
-    if (idx === -1) {
-      res.status(404).json({ error: "Article not found." });
-      return;
-    }
-    const existing = store.articles[idx];
-    const body = req.body || {};
-    const nextSection = isValidSection(body.section) ? body.section : existing.section;
-    const nextCategory = isValidCategory(nextSection, body.category) ? body.category : existing.category;
-    const updated = {
-      ...existing,
-      title: typeof body.title === "string" && body.title.trim() ? body.title.trim() : existing.title,
-      titleNe: typeof body.titleNe === "string" ? body.titleNe.trim() || void 0 : existing.titleNe,
-      summary: typeof body.summary === "string" && body.summary.trim() ? body.summary.trim() : existing.summary,
-      body: typeof body.body === "string" && body.body.trim() ? body.body.trim() : existing.body,
-      section: nextSection,
-      category: nextCategory,
-      isTopFifteen: typeof body.isTopFifteen === "boolean" ? body.isTopFifteen : existing.isTopFifteen,
-      isBreaking: typeof body.isBreaking === "boolean" ? body.isBreaking : existing.isBreaking,
-      academicTakeaway: typeof body.academicTakeaway === "string" ? body.academicTakeaway.trim() || void 0 : existing.academicTakeaway,
-      legalReference: typeof body.legalReference === "string" ? body.legalReference.trim() || void 0 : existing.legalReference
-    };
-    store.articles[idx] = updated;
-    saveStore(store);
-    recalculateTopFifteen();
-    res.json({ article: updated });
-  });
-  app.delete("/api/articles/:id", requireAdminAuth, (req, res) => {
-    const store = loadStore();
-    const prevLen = store.articles.length;
-    store.articles = store.articles.filter((a) => a.id !== req.params.id);
-    if (store.articles.length === prevLen) {
-      res.status(404).json({ error: "Article not found." });
-      return;
-    }
-    saveStore(store);
-    recalculateTopFifteen();
-    res.json({ deleted: true });
-  });
-  app.post("/api/feeds", requireAdminAuth, async (req, res) => {
-    const body = req.body || {};
-    const name = typeof body.name === "string" ? body.name.trim() : "";
-    const rawUrl = typeof body.url === "string" ? body.url.trim() : "";
-    const section = body.section;
-    const defaultCategory = body.defaultCategory;
-    const language = body.language === "ne" ? "ne" : "en";
-    if (!name || !rawUrl) {
-      res.status(400).json({ error: "Feed name and RSS URL are required." });
-      return;
-    }
-    if (!isValidSection(section) || !isValidCategory(section, defaultCategory)) {
-      res.status(400).json({ error: "Valid section and default category are required." });
-      return;
-    }
-    const urlCheck = await validatePublicHttpUrl(rawUrl);
-    if (!urlCheck.ok) {
-      res.status(400).json({ error: urlCheck.reason });
-      return;
-    }
-    const store = loadStore();
-    const duplicate = store.feeds.some(
-      (f) => f.url.toLowerCase() === urlCheck.url.toString().toLowerCase()
-    );
-    if (duplicate) {
-      res.status(409).json({ error: "This RSS feed URL is already registered." });
-      return;
-    }
-    const newFeed = {
-      id: `feed-${crypto3.randomUUID().slice(0, 8)}`,
-      name,
-      url: urlCheck.url.toString(),
-      section,
-      defaultCategory,
-      language,
-      enabled: true,
-      lastStatus: "pending"
-    };
-    store.feeds.push(newFeed);
-    saveStore(store);
-    res.status(201).json({ feed: newFeed });
-  });
-  app.patch("/api/feeds/:id", requireAdminAuth, (req, res) => {
-    const store = loadStore();
-    const feed = store.feeds.find((f) => f.id === req.params.id);
-    if (!feed) {
-      res.status(404).json({ error: "Feed not found." });
-      return;
-    }
-    if (typeof req.body?.enabled === "boolean") {
-      feed.enabled = req.body.enabled;
-    }
-    saveStore(store);
-    res.json({ feed });
-  });
-  app.delete("/api/feeds/:id", requireAdminAuth, (req, res) => {
-    const store = loadStore();
-    const before = store.feeds.length;
-    store.feeds = store.feeds.filter((f) => f.id !== req.params.id);
-    if (store.feeds.length === before) {
-      res.status(404).json({ error: "Feed not found." });
-      return;
-    }
-    saveStore(store);
-    res.json({ deleted: true });
-  });
   const httpServer = http.createServer(app);
-  const isProd = process.env.NODE_ENV === "production" && fs2.existsSync(path2.resolve("dist"));
+  const isCompiledServer = process.argv[1]?.endsWith("server.js") ?? false;
+  const isProd = (isCompiledServer || process.env.NODE_ENV === "production") && fs2.existsSync(path2.resolve("dist"));
   if (isProd) {
     const distPath = path2.resolve("dist");
-    app.use(express.static(distPath));
+    app.use(express2.static(distPath));
     app.get("*", (_req, res) => {
       res.sendFile(path2.join(distPath, "index.html"));
     });

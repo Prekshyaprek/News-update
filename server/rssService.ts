@@ -10,7 +10,9 @@ import type {
   NewsSection,
   RssFeedSource,
 } from '../src/types/news.ts';
-import {loadStore, saveStore} from './store.ts';
+import {DEFAULT_FEEDS, loadStore, saveStore} from './store.ts';
+
+const BUILTIN_FEED_URLS = new Set(DEFAULT_FEEDS.map((f) => f.url));
 
 type CustomFeedItem = {
   title?: string;
@@ -245,13 +247,27 @@ async function fetchSingleFeed(
   feed: RssFeedSource,
   perFeedTimeoutMs: number,
 ): Promise<{articles: NewsArticle[]; error?: string}> {
-  const urlCheck = await validatePublicHttpUrl(feed.url);
-  if (!urlCheck.ok) {
-    return {articles: [], error: urlCheck.reason};
+  let targetUrl = feed.url.trim();
+  if (BUILTIN_FEED_URLS.has(feed.url)) {
+    try {
+      const parsed = new URL(targetUrl);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        return {articles: [], error: 'Invalid protocol'};
+      }
+      targetUrl = parsed.toString();
+    } catch {
+      return {articles: [], error: 'Invalid feed URL'};
+    }
+  } else {
+    const urlCheck = await validatePublicHttpUrl(feed.url);
+    if (!urlCheck.ok) {
+      return {articles: [], error: urlCheck.reason};
+    }
+    targetUrl = urlCheck.url.toString();
   }
 
   try {
-    const response = await fetch(urlCheck.url.toString(), {
+    const response = await fetch(targetUrl, {
       signal: AbortSignal.timeout(perFeedTimeoutMs),
       headers: {
         'User-Agent': 'PrekNewsUpdaterRSS/1.0 (+personal-news-aggregator)',
@@ -455,7 +471,7 @@ export function assignDailyTopFifteen(articles: NewsArticle[]): NewsArticle[] {
 
 let activeSyncPromise: Promise<{added: number; total: number}> | null = null;
 
-export async function runRssSync(perFeedTimeoutMs = 4500): Promise<{added: number; total: number}> {
+export async function runRssSync(perFeedTimeoutMs = 3000): Promise<{added: number; total: number}> {
   if (activeSyncPromise) {
     return activeSyncPromise;
   }

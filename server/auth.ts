@@ -1,5 +1,9 @@
 import crypto from 'crypto';
-import type {Request, Response, NextFunction} from 'express';
+import type {
+  NextFunction,
+  Request as ExpressRequest,
+  Response as ExpressResponse,
+} from 'express';
 import {loadStore, saveStore} from './store.ts';
 
 const EPHEMERAL_SESSION_SECRET = crypto.randomBytes(32).toString('hex');
@@ -117,7 +121,37 @@ export async function verifySessionToken(token: string): Promise<boolean> {
   }
 }
 
-export function requireAdminAuth(req: Request, res: Response, next: NextFunction): void {
+export async function verifyBearerAuth(req: globalThis.Request): Promise<globalThis.Response | null> {
+  const authHeader = req.headers.get('authorization');
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    return globalThis.Response.json(
+      {error: 'Admin sign-in required.'},
+      {status: 401, headers: {'Cache-Control': 'no-store'}},
+    );
+  }
+  const token = authHeader.slice('Bearer '.length).trim();
+  try {
+    const valid = await verifySessionToken(token);
+    if (!valid) {
+      return globalThis.Response.json(
+        {error: 'Session expired or invalid. Please sign in again.'},
+        {status: 401, headers: {'Cache-Control': 'no-store'}},
+      );
+    }
+    return null;
+  } catch {
+    return globalThis.Response.json(
+      {error: 'Session verification failed.'},
+      {status: 401, headers: {'Cache-Control': 'no-store'}},
+    );
+  }
+}
+
+export function requireAdminAuth(
+  req: ExpressRequest,
+  res: ExpressResponse,
+  next: NextFunction,
+): void {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     res.status(401).json({error: 'Admin sign-in required.'});

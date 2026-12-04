@@ -46,13 +46,14 @@ export default defineConfig(() => {
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,woff,woff2}'],
+          navigateFallbackDenylist: [/^\/api\//, /^\/\.netlify\//],
           runtimeCaching: [
             {
               urlPattern: ({url}) => url.pathname.startsWith('/api/news') || url.pathname.startsWith('/api/feeds'),
               handler: 'NetworkFirst',
               options: {
                 cacheName: 'dispatch-news-api',
-                networkTimeoutSeconds: 5,
+                networkTimeoutSeconds: 20,
                 expiration: {
                   maxEntries: 30,
                   maxAgeSeconds: 60 * 60 * 24 * 7,

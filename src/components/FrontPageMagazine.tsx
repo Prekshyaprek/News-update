@@ -9,6 +9,9 @@ const GLOBAL_COVER = '/src/assets/images/global_diplomacy_cover_1796101660382.jp
 interface FrontPageMagazineProps {
   nepalArticles: NewsArticle[];
   intlArticles: NewsArticle[];
+  loading?: boolean;
+  isSyncing?: boolean;
+  onRetrySync?: () => void;
   savedIds: Set<string>;
   onOpenArticle: (article: NewsArticle) => void;
   onToggleSave: (article: NewsArticle) => void;
@@ -28,6 +31,9 @@ function formatShortTime(iso: string): string {
 export function FrontPageMagazine({
   nepalArticles,
   intlArticles,
+  loading = false,
+  isSyncing = false,
+  onRetrySync,
   savedIds,
   onOpenArticle,
   onToggleSave,
@@ -257,10 +263,25 @@ export function FrontPageMagazine({
                 </div>
               )}
             </>
-          ) : (
+          ) : loading || isSyncing ? (
             <p className="text-sm text-[#57534E] dark:text-[#A8A29E]">
               नेपाली समाचार लोड हुँदैछ...
             </p>
+          ) : (
+            <div className="py-6 space-y-3">
+              <p className="text-sm text-[#57534E] dark:text-[#A8A29E]">
+                नेपाली समाचार अहिले उपलब्ध हुन सकेन।
+              </p>
+              {onRetrySync && (
+                <button
+                  type="button"
+                  onClick={onRetrySync}
+                  className="px-4 py-2 min-h-[38px] text-xs font-semibold rounded-md bg-[#991B1B] text-white hover:opacity-90"
+                >
+                  Sync Nepali Feeds
+                </button>
+              )}
+            </div>
           )}
         </div>
 
@@ -341,10 +362,25 @@ export function FrontPageMagazine({
                 </div>
               )}
             </>
-          ) : (
+          ) : loading || isSyncing ? (
             <p className="text-sm text-[#57534E] dark:text-[#A8A29E]">
               Loading international dispatches...
             </p>
+          ) : (
+            <div className="py-6 space-y-3">
+              <p className="text-sm text-[#57534E] dark:text-[#A8A29E]">
+                No international dispatches loaded yet.
+              </p>
+              {onRetrySync && (
+                <button
+                  type="button"
+                  onClick={onRetrySync}
+                  className="px-4 py-2 min-h-[38px] text-xs font-semibold rounded-md bg-[#2C4A6E] text-white hover:opacity-90"
+                >
+                  Sync Global Feeds
+                </button>
+              )}
+            </div>
           )}
         </div>
       </div>

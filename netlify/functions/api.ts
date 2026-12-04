@@ -1,18 +1,10 @@
-import serverless from 'serverless-http';
-import {connectLambda} from '@netlify/blobs';
-import {createApiApp} from '../../server/app.ts';
+import type {Config, Context} from '@netlify/functions';
+import {handleApiRequest} from '../../server/apiHandler.ts';
 
-const expressHandler = serverless(createApiApp());
+export default async function handler(req: Request, _context: Context): Promise<Response> {
+  return handleApiRequest(req);
+}
 
-export const handler = async (
-  event: Record<string, unknown>,
-  context: Record<string, unknown>,
-) => {
-  if (event && typeof event.blobs === 'string' && event.headers && typeof event.headers === 'object') {
-    connectLambda({
-      blobs: event.blobs,
-      headers: event.headers as Record<string, string>,
-    });
-  }
-  return expressHandler(event, context);
+export const config: Config = {
+  path: '/api/*',
 };

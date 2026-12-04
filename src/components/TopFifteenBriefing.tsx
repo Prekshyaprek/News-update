@@ -8,6 +8,9 @@ const GLOBAL_COVER = '/src/assets/images/global_diplomacy_cover_1796101660382.jp
 
 interface TopFifteenBriefingProps {
   topFifteen: NewsArticle[];
+  loading?: boolean;
+  isSyncing?: boolean;
+  onRetrySync?: () => void;
   savedIds: Set<string>;
   onOpenArticle: (article: NewsArticle) => void;
   onToggleSave: (article: NewsArticle) => void;
@@ -16,6 +19,9 @@ interface TopFifteenBriefingProps {
 
 export function TopFifteenBriefing({
   topFifteen,
+  loading = false,
+  isSyncing = false,
+  onRetrySync,
   savedIds,
   onOpenArticle,
   onToggleSave,
@@ -41,9 +47,26 @@ export function TopFifteenBriefing({
             Today&apos;s Top 15 Dispatches
           </h1>
         </div>
-        <p className="mt-6 text-sm text-[#57534E] dark:text-[#A8A29E]">
-          Syncing 10 Nepali headlines and 5 international geopolitical dispatches...
-        </p>
+        {loading || isSyncing ? (
+          <p className="mt-6 text-sm text-[#57534E] dark:text-[#A8A29E]">
+            Syncing 10 Nepali headlines and 5 international geopolitical dispatches...
+          </p>
+        ) : (
+          <div className="mt-6 space-y-3">
+            <p className="text-sm text-[#57534E] dark:text-[#A8A29E]">
+              No Top 15 dispatches synced yet.
+            </p>
+            {onRetrySync && (
+              <button
+                type="button"
+                onClick={onRetrySync}
+                className="px-4 py-2 min-h-[40px] text-xs font-semibold rounded-md bg-[#991B1B] text-white hover:opacity-90"
+              >
+                Sync Top 15 Now
+              </button>
+            )}
+          </div>
+        )}
       </section>
     );
   }

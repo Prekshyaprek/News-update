@@ -319,69 +319,109 @@ function normalizeParsedStore(parsed: Partial<PersistedStore> | null | undefined
   };
 }
 
-function useNetlifyBlobs(): boolean {
+function hasNetlifyBlobsContext(): boolean {
+  const netlifyGlobal = (
+    globalThis as {Netlify?: {env?: {get?: (key: string) => string | undefined}}}
+  ).Netlify;
   return Boolean(
     globalThis.netlifyBlobsContext ||
-      process.env.NETLIFY === 'true' ||
-      process.env.NETLIFY_BLOBS_CONTEXT,
+      process.env.NETLIFY_BLOBS_CONTEXT ||
+      netlifyGlobal?.env?.get?.('NETLIFY_BLOBS_CONTEXT'),
   );
 }
 
-let localCachedStore: PersistedStore | null = null;
+function isServerlessEnv(): boolean {
+  return Boolean(
+    hasNetlifyBlobsContext() ||
+      (globalThis as Record<string, unknown>).Netlify ||
+      process.env.NETLIFY ||
+      process.env.AWS_LAMBDA_FUNCTION_NAME ||
+      process.env.AWS_EXECUTION_ENV,
+  );
+}
+
+let memoryCachedStore: PersistedStore | null = null;
 
 export async function loadStore(): Promise<PersistedStore> {
-  if (useNetlifyBlobs()) {
+  if (hasNetlifyBlobsContext()) {
     try {
-      const blobStore = getStore({name: NETLIFY_STORE_NAME, consistency: 'strong'});
+      const blobStore = getStore(NETLIFY_STORE_NAME);
       const parsed = (await blobStore.get(NETLIFY_BLOB_KEY, {
         type: 'json',
-        consistency: 'strong',
       })) as Partial<PersistedStore> | null;
-      return normalizeParsedStore(parsed);
+      if (parsed) {
+        const normalized = normalizeParsedStore(parsed);
+        memoryCachedStore = normalized;
+        return normalized;
+      }
+      if (memoryCachedStore) return memoryCachedStore;
+      memoryCachedStore = createDefaultStore();
+      return memoryCachedStore;
     } catch (err) {
-      console.error('Netlify Blobs read error, using default store:', err);
-      return createDefaultStore();
+      console.error('Netlify Blobs read error, using memory/default store:', err);
+      if (memoryCachedStore) return memoryCachedStore;
+      memoryCachedStore = createDefaultStore();
+      return memoryCachedStore;
     }
   }
 
-  if (localCachedStore) return localCachedStore;
-
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, {recursive: true});
+  if (isServerlessEnv()) {
+    if (!memoryCachedStore) {
+      memoryCachedStore = createDefaultStore();
+    }
+    return memoryCachedStore;
   }
 
-  if (!fs.existsSync(STORE_PATH)) {
-    localCachedStore = createDefaultStore();
-    await saveStore(localCachedStore);
-    return localCachedStore;
-  }
+  if (memoryCachedStore) return memoryCachedStore;
 
   try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, {recursive: true});
+    }
+
+    if (!fs.existsSync(STORE_PATH)) {
+      memoryCachedStore = createDefaultStore();
+      await saveStore(memoryCachedStore);
+      return memoryCachedStore;
+    }
+
     const raw = fs.readFileSync(STORE_PATH, 'utf-8');
     const parsed = JSON.parse(raw) as Partial<PersistedStore>;
-    localCachedStore = normalizeParsedStore(parsed);
-    return localCachedStore;
-  } catch {
-    localCachedStore = createDefaultStore();
-    await saveStore(localCachedStore);
-    return localCachedStore;
+    memoryCachedStore = normalizeParsedStore(parsed);
+    return memoryCachedStore;
+  } catch (err) {
+    console.error('Local store read error, using memory fallback:', err);
+    memoryCachedStore = createDefaultStore();
+    return memoryCachedStore;
   }
 }
 
 export async function saveStore(store: PersistedStore): Promise<void> {
   store.syncMeta.totalArticles = store.articles.length;
+  memoryCachedStore = store;
 
-  if (useNetlifyBlobs()) {
-    const blobStore = getStore({name: NETLIFY_STORE_NAME, consistency: 'strong'});
-    await blobStore.setJSON(NETLIFY_BLOB_KEY, store);
+  if (hasNetlifyBlobsContext()) {
+    try {
+      const blobStore = getStore(NETLIFY_STORE_NAME);
+      await blobStore.setJSON(NETLIFY_BLOB_KEY, store);
+    } catch (err) {
+      console.error('Netlify Blobs write error (kept in memory):', err);
+    }
     return;
   }
 
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, {recursive: true});
+  if (isServerlessEnv()) {
+    return;
   }
-  localCachedStore = store;
-  const tmpPath = `${STORE_PATH}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(store, null, 2), 'utf-8');
-  fs.renameSync(tmpPath, STORE_PATH);
+
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, {recursive: true});
+    }
+    const tmpPath = `${STORE_PATH}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(store, null, 2), 'utf-8');
+    fs.renameSync(tmpPath, STORE_PATH);
+  } catch (err) {
+    console.error('Local store write error (kept in memory):', err);
+  }
 }
