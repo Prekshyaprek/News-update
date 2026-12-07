@@ -177,30 +177,65 @@ function hasDevanagari(text: string): boolean {
   return /[\u0900-\u097F]/.test(text);
 }
 
-function classifyNepalCategory(text: string, fallback: NepalCategory): NepalCategory {
-  const lower = text.toLowerCase();
-  if (/gazette|rajpatra|राजपत्र|ऐन|नियमावली|विधेयक|संशोधन|अध्यादेश|कानून|कानुन|act\b|ordinance|bill\b|statute|regulation|law\b|legal/i.test(lower)) {
-    return /parliament|संसद|प्रतिनिधि सभा|राष्ट्रिय सभा|सभामुख|supreme court|सर्वोच्च|न्यायालय|अदालत|न्यायाधीश|इजलास|judiciary|bench|verdict|writ/i.test(lower)
-      ? 'Parliament & Judiciary'
-      : 'Law & Gazette';
+const NEPAL_JUDICIARY_RE =
+  /सर्वोच्च अदालत|सर्वोच्च बार|उच्च अदालत|जिल्ला अदालत|विशेष अदालत|संवैधानिक इजलास|बृहत् पूर्ण इजलास|पूर्ण इजलास|संयुक्त इजलास|एकल इजलास|न्यायाधिकरण|अदालत|इजलास|प्रधानन्यायाधीश|कायममुकायम प्रधानन्यायाधीश|न्यायाधीश|न्याय परिषद्|न्याय सेवा|महान्यायाधिवक्ता|सरकारी वकिल|नेपाल बार|बार एसोसिएसन|बार काउन्सिल|वरिष्ठ अधिवक्ता|अधिवक्ता|(?:^|[\s,‘'“"(])रिट|परमादेश|बन्दी प्रत्यक्षीकरण|उत्प्रेषण|प्रतिषेध|अधिकारपृच्छा|अन्तरिम आदेश|कारण देखाउ|पुनरावेदन|पुनरवलोकन|नजिर|सुनुवाइ|पेशी|तारेख|थुनछेक|पुर्पक्ष|धरौटी|सफाइ|मानहानि|अवहेलना|न्यायपालिका|न्यायिक|अभियोगपत्र|अख्तियार|सम्पत्ति शुद्धीकरण|supreme court|high court|district court|special court|constitutional bench|chief justice|judiciary|judicial|writ\b|mandamus|habeas corpus|verdict|bar association|attorney general/i;
+
+const NEPAL_LAW_CONSTITUTION_RE =
+  /संविधान|संवैधानिक|मौलिक हक|राजपत्र|(?:^|[\s\u0964,‘'“"(])ऐन(?:$|[\s\u0964,.'’”")\-]|को|मा|ले|हरू)|विधेयक|अध्यादेश|नियमावली|मुलुकी|फौजदारी संहिता|देवानी संहिता|कानुन|कानून|कानुनी|कानूनी|दफा\s*\d+|संशोधन|निर्वाचन आयोग|लोक सेवा आयोग|मानव अधिकार आयोग|महालेखापरीक्षक|अन्तर्राष्ट्रिय सन्धि|सन्धि सम्झौता|महासन्धि|महाअभियोग|rajpatra|gazette|constitution|constitutional|ordinance|statute|amendment|regulation|fundamental right/i;
+
+const NEPAL_LEGISLATURE_RE =
+  /संसद|संसद्|संघीय संसद|प्रतिनिधि सभा|प्रतिनिधिसभा|राष्ट्रिय सभा|राष्ट्रियसभा|प्रदेश सभा|प्रदेशसभा|सभामुख|उपसभामुख|संसदीय समिति|राज्य व्यवस्था|लेखा समिति|संसदीय सुनुवाइ|विश्वासको मत|अविश्वास प्रस्ताव|सांसद|सदन|संसदीय|अधिवेशन|parliament|legislature|speaker|national assembly|house of representatives/i;
+
+const NEPAL_EXECUTIVE_HEAD_RE =
+  /राष्ट्रपति|उपराष्ट्रपति|शीतल निवास|प्रधानमन्त्री|उपप्रधानमन्त्री|बालुवाटार|सिंहदरबार|नेपाल सरकार|मन्त्रिपरिषद्|मन्त्रालय|मन्त्री|राज्यमन्त्री|मुख्यसचिव|मुख्यमन्त्री|प्रदेश प्रमुख|प्रधानसेनापति|प्रहरी महानिरीक्षक|प्रमुख आयुक्त|प्रमुख प्रतिपक्षी|पूर्वराष्ट्रपति|पूर्वप्रधानमन्त्री|गभर्नर|राजदूत|cabinet|prime minister|president|vice president|chief minister|ministry|chief secretary|singha durbar|government of nepal/i;
+
+const NEPAL_POLITICS_RE =
+  /राजनीति|राजनीतिक|सत्ता समीकरण|गठबन्धन|सरकार गठन|निर्वाचन|उपनिर्वाचन|मतदान|आचारसंहिता|महाधिवेशन|दल दर्ता|राजनीतिक दल|नेपाली कांग्रेस|नेकपा एमाले|माओवादी|रास्वपा|राप्रपा|जसपा|एकीकृत समाजवादी|लोसपा|शीर्ष नेता|पार्टी सभापति|पार्टी अध्यक्ष|महासचिव|संघीयता|गणतन्त्र|लोकतन्त्र|coalition|election|political party/i;
+
+const NEPAL_NOISE_RE =
+  /राशिफल|पञ्चाङ्ग|शुभसाइत|सुनचाँदी|सुनको भाउ|सुनको मूल्य|चाँदीको मूल्य|डलरको मूल्य|डलरको भाउ|तरकारीको मूल्य|बालाचतुर्दशी|भक्तजनको घुइँचो|साहित्य सम्मान|पोल्ट्री फर्म|आगलागी|क्रिकेट|फुटबल|प्रिमियर लिग|एनपीएल|साफ च्याम्पियनसिप|विकेट|ब्याटिङ|बलिङ|गोल|टेनिस|भलिबल|ब्याडमिन्टन|फिल्म|सिनेमा|नायिका|नायक|अभिनेत्री|अभिनेता|गायक|गायिका|ट्रेलर|म्युजिक भिडियो|बक्स अफिस|रेसिपी|डाइट|सौन्दर्य|मौसम पूर्वानुमान|वर्षाको सम्भावना|बसको ठक्कर|मोटरसाइकल दुर्घटना|तालिम लिए|रक्तदान|विश्वकप|चोरी तथा अभद्र/i;
+
+export function evaluateNepalJudicialRelevance(text: string): {
+  keep: boolean;
+  judicialScore: number;
+} {
+  const hasJudiciary = NEPAL_JUDICIARY_RE.test(text);
+  const hasLaw = NEPAL_LAW_CONSTITUTION_RE.test(text);
+  const hasLegislature = NEPAL_LEGISLATURE_RE.test(text);
+  const hasExecutive = NEPAL_EXECUTIVE_HEAD_RE.test(text);
+  const hasPolitics = NEPAL_POLITICS_RE.test(text);
+  const hasNoise = NEPAL_NOISE_RE.test(text);
+
+  if (hasNoise && !hasJudiciary && !hasLaw) {
+    return {keep: false, judicialScore: 0};
   }
-  if (/parliament|संसद|सदन|प्रतिनिधि सभा|राष्ट्रिय सभा|supreme court|सर्वोच्च|अदालत|न्याय|इजलास|judiciary|verdict|constitutional|संवैधानिक|रिट|मुद्दा/i.test(lower)) {
+
+  let judicialScore = 0;
+  if (hasJudiciary) judicialScore += 140;
+  if (hasLaw) judicialScore += 95;
+  if (hasLegislature) judicialScore += 70;
+  if (hasExecutive) judicialScore += 55;
+  if (hasPolitics) judicialScore += 25;
+
+  if (judicialScore === 0) {
+    return {keep: false, judicialScore: 0};
+  }
+
+  return {keep: true, judicialScore};
+}
+
+function classifyNepalCategory(text: string, fallback: NepalCategory): NepalCategory {
+  if (NEPAL_JUDICIARY_RE.test(text) || NEPAL_LEGISLATURE_RE.test(text)) {
     return 'Parliament & Judiciary';
   }
-  if (/cabinet|मन्त्रिपरिषद्|सरकार|मन्त्रालय|मन्त्री|ministry|prime minister|प्रधानमन्त्री|government|policy|निर्वाचन|आयोग|अख्तियार|गृह|परराष्ट्र/i.test(lower)) {
+  if (NEPAL_LAW_CONSTITUTION_RE.test(text)) {
+    return 'Law & Gazette';
+  }
+  if (NEPAL_EXECUTIVE_HEAD_RE.test(text)) {
     return 'Government Updates';
   }
-  if (/politics|पार्टी|दल|कांग्रेस|एमाले|माओवादी|रास्वपा|चुनाव|election|coalition|गठबन्धन|सांसद|नेता|अध्यक्ष|महाधिवेशन/i.test(lower)) {
+  if (NEPAL_POLITICS_RE.test(text)) {
     return 'Politics';
-  }
-  if (/economy|बैंक|राष्ट्र बैंक|nepse|नेप्से|सेयर|बजेट|budget|कर|tax|व्यापार|trade|export|import|remittance|रेमिट्यान्स|रुपैयाँ|उद्योग|जलविद्युत|अर्थ|सुन|चाँदी|लगानी/i.test(lower)) {
-    return 'Economy';
-  }
-  if (/cricket|क्रिकेट|football|फुटबल|साफ|saff|खेल|खेलाडी|कप|match|tournament|gold medal|नेपाल प्रिमियर|npl|sports|olympic|बास्केटबल/i.test(lower)) {
-    return 'Sports';
-  }
-  if (/society|समाज|स्वास्थ्य|शिक्षा|education|health|heritage|संस्कृति|पर्व|यातायात|मौसम|earthquake|प्रहरी|दुर्घटना|अस्पताल/i.test(lower)) {
-    return 'Society';
   }
   return fallback;
 }
@@ -305,7 +340,8 @@ async function fetchSingleFeed(
 
     const xml = await response.text();
     const parsed = await parser.parseString(xml);
-    const items = (parsed.items || []).slice(0, 15);
+    const maxItems = feed.section === 'nepal' ? 35 : 15;
+    const items = (parsed.items || []).slice(0, maxItems);
 
     const mapped: NewsArticle[] = [];
     for (let itemIndex = 0; itemIndex < items.length; itemIndex++) {
@@ -332,6 +368,16 @@ async function fetchSingleFeed(
         .map((c) => (typeof c === 'string' ? c : c?._ || ''))
         .join(' ');
       const classificationText = `${title} ${summary} ${categoryList}`;
+
+      let judicialScore = 0;
+      if (feed.section === 'nepal') {
+        const relevance = evaluateNepalJudicialRelevance(classificationText);
+        if (!relevance.keep) {
+          continue;
+        }
+        judicialScore = relevance.judicialScore;
+      }
+
       const category = classifyArticleCategory(feed.section, classificationText, feed.defaultCategory);
 
       const pubDateRaw = item.isoDate || item.pubDate;
@@ -342,14 +388,18 @@ async function fetchSingleFeed(
 
       const language = hasDevanagari(title) ? 'ne' : feed.language;
 
-      // Prominence score based on position in the source feed + major portal reach
-      const feedPositionScore = Math.max(0, 15 - itemIndex) * 4;
+      // Prominence score based on position in the source feed + major portal reach + judiciary priority
+      const feedPositionScore = Math.max(0, maxItems - itemIndex) * 2;
       const highReachIds = new Set([
         'feed-onlinekhabar-np',
         'feed-setopati-np',
         'feed-ratopati-np',
         'feed-bbc-nepali',
         'feed-gorkhapatra-np',
+        'feed-khabarhub-politics',
+        'feed-nayapatrika-np',
+        'feed-himalkhabar-np',
+        'feed-nepalpress-np',
         'feed-bbc-world',
         'feed-aljazeera',
         'feed-nyt-world',
@@ -358,7 +408,7 @@ async function fetchSingleFeed(
         'feed-foreignpolicy',
       ]);
       const outletWeight = highReachIds.has(feed.id) ? 20 : 8;
-      const popularityScore = feedPositionScore + outletWeight;
+      const popularityScore = feedPositionScore + outletWeight + judicialScore;
 
       mapped.push({
         id: makeStableId(feed.id, link || title),
@@ -380,6 +430,7 @@ async function fetchSingleFeed(
         imageUrl: extractImageUrl(item, rawHtml),
         viewCount: 0,
         popularityScore,
+        judicialScore,
       });
     }
 
@@ -444,7 +495,13 @@ export function assignDailyTopFifteen(articles: NewsArticle[]): NewsArticle[] {
   pinnedNepal.forEach((a) => usedIds.add(a.id));
 
   const nepalCandidates = cleared
-    .filter((a) => a.section === 'nepal' && !usedIds.has(a.id))
+    .filter((a) => {
+      if (a.section !== 'nepal' || usedIds.has(a.id)) return false;
+      if (!a.isManual) {
+        return evaluateNepalJudicialRelevance(`${a.title} ${a.summary}`).keep;
+      }
+      return true;
+    })
     .sort((a, b) => computeMostViewedScore(b) - computeMostViewedScore(a));
 
   const top10Nepal = [
@@ -526,7 +583,15 @@ export async function runRssSync(perFeedTimeoutMs = 3000): Promise<{added: numbe
       const manualArticles = store.articles.filter((a) => a.isManual);
       const existingRssById = new Map<string, NewsArticle>();
       for (const art of store.articles) {
-        if (!art.isManual) existingRssById.set(art.id, art);
+        if (!art.isManual) {
+          if (art.section === 'nepal') {
+            const rel = evaluateNepalJudicialRelevance(`${art.title} ${art.summary}`);
+            if (!rel.keep) continue;
+            art.judicialScore = rel.judicialScore;
+            art.category = classifyNepalCategory(`${art.title} ${art.summary}`, art.category as NepalCategory);
+          }
+          existingRssById.set(art.id, art);
+        }
       }
 
       const freshRssMap = new Map<string, NewsArticle>(existingRssById);
@@ -562,7 +627,15 @@ export async function runRssSync(perFeedTimeoutMs = 3000): Promise<{added: numbe
       const allRss = Array.from(freshRssMap.values()).sort(
         (a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime(),
       );
-      const nepalRss = allRss.filter((a) => a.section === 'nepal').slice(0, 220);
+      const nepalRss = allRss
+        .filter((a) => a.section === 'nepal')
+        .sort((a, b) => {
+          const scoreA = (a.judicialScore ?? 0) + Math.max(0, 48 - (Date.now() - new Date(a.publishedAt).getTime()) / 3_600_000);
+          const scoreB = (b.judicialScore ?? 0) + Math.max(0, 48 - (Date.now() - new Date(b.publishedAt).getTime()) / 3_600_000);
+          if (scoreB !== scoreA) return scoreB - scoreA;
+          return new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime();
+        })
+        .slice(0, 220);
       const intlRss = allRss.filter((a) => a.section === 'international').slice(0, 220);
 
       // Enrich top lead Nepali and International articles with real news og:image if RSS omitted thumbnail

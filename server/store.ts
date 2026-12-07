@@ -134,6 +134,46 @@ export const DEFAULT_FEEDS: RssFeedSource[] = [
     enabled: true,
     lastStatus: 'pending',
   },
+  {
+    id: 'feed-khabarhub-politics',
+    name: 'खबरहब राजनीति (Khabarhub Politics)',
+    url: 'https://www.khabarhub.com/category/politics/feed/',
+    section: 'nepal',
+    defaultCategory: 'Politics',
+    language: 'ne',
+    enabled: true,
+    lastStatus: 'pending',
+  },
+  {
+    id: 'feed-nayapatrika-np',
+    name: 'नयाँ पत्रिका (Naya Patrika)',
+    url: 'https://www.nayapatrikadaily.com/feed',
+    section: 'nepal',
+    defaultCategory: 'Parliament & Judiciary',
+    language: 'ne',
+    enabled: true,
+    lastStatus: 'pending',
+  },
+  {
+    id: 'feed-himalkhabar-np',
+    name: 'हिमालखबर (Himal Khabar)',
+    url: 'https://www.himalkhabar.com/feed',
+    section: 'nepal',
+    defaultCategory: 'Government Updates',
+    language: 'ne',
+    enabled: true,
+    lastStatus: 'pending',
+  },
+  {
+    id: 'feed-nepalpress-np',
+    name: 'नेपाल प्रेस (Nepal Press)',
+    url: 'https://www.nepalpress.com/feed/',
+    section: 'nepal',
+    defaultCategory: 'Law & Gazette',
+    language: 'ne',
+    enabled: true,
+    lastStatus: 'pending',
+  },
 
   // --- Diverse International, Geopolitics & Law News Channels (English) ---
   {
@@ -303,12 +343,27 @@ export function createDefaultStore(): PersistedStore {
   };
 }
 
+const NEW_JUDICIAL_FEED_IDS = new Set([
+  'feed-khabarhub-politics',
+  'feed-nayapatrika-np',
+  'feed-himalkhabar-np',
+  'feed-nepalpress-np',
+]);
+
 function normalizeParsedStore(parsed: Partial<PersistedStore> | null | undefined): PersistedStore {
   const defaults = createDefaultStore();
   if (!parsed || typeof parsed !== 'object') return defaults;
+  let feeds =
+    Array.isArray(parsed.feeds) && parsed.feeds.length > 0 ? [...parsed.feeds] : defaults.feeds;
+  const existingIds = new Set(feeds.map((f) => f.id));
+  for (const df of defaults.feeds) {
+    if (NEW_JUDICIAL_FEED_IDS.has(df.id) && !existingIds.has(df.id)) {
+      feeds.push({...df});
+    }
+  }
   return {
     articles: Array.isArray(parsed.articles) ? parsed.articles : [],
-    feeds: Array.isArray(parsed.feeds) && parsed.feeds.length > 0 ? parsed.feeds : defaults.feeds,
+    feeds,
     syncMeta: {
       ...defaults.syncMeta,
       ...(parsed.syncMeta || {}),

@@ -21,10 +21,10 @@ export type InternationalCategory =
 export type NewsCategory = NepalCategory | InternationalCategory;
 
 export const NEPAL_CATEGORIES: NepalCategory[] = [
-  'Politics',
-  'Government Updates',
-  'Law & Gazette',
   'Parliament & Judiciary',
+  'Law & Gazette',
+  'Government Updates',
+  'Politics',
   'Economy',
   'Society',
   'Sports',
@@ -63,6 +63,7 @@ export interface NewsArticle {
   imageUrl?: string;
   viewCount?: number;
   popularityScore?: number;
+  judicialScore?: number;
 }
 
 export interface RssFeedSource {

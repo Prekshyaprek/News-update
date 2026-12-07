@@ -265,10 +265,19 @@ export default function App() {
     );
   }, [articles, searchQuery]);
 
-  const nepalAllArticles = useMemo(
-    () => searchedArticles.filter((a) => a.section === 'nepal'),
-    [searchedArticles],
-  );
+  const nepalAllArticles = useMemo(() => {
+    const nowMs = Date.now();
+    return searchedArticles
+      .filter((a) => a.section === 'nepal')
+      .sort((a, b) => {
+        const ageHrsA = Math.max(0, (nowMs - new Date(a.publishedAt).getTime()) / 3_600_000);
+        const ageHrsB = Math.max(0, (nowMs - new Date(b.publishedAt).getTime()) / 3_600_000);
+        const scoreA = (a.judicialScore ?? (a.isManual ? 150 : 0)) + Math.max(0, 48 - ageHrsA);
+        const scoreB = (b.judicialScore ?? (b.isManual ? 150 : 0)) + Math.max(0, 48 - ageHrsB);
+        if (scoreB !== scoreA) return scoreB - scoreA;
+        return new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime();
+      });
+  }, [searchedArticles]);
   const intlAllArticles = useMemo(
     () => searchedArticles.filter((a) => a.section === 'international'),
     [searchedArticles],
@@ -504,7 +513,7 @@ export default function App() {
                     }`}
                   >
                     {activeTab === 'nepal'
-                      ? 'National Desk · नेपाल डेस्क · राजनीति, सरकार, संसद, न्यायपालिका र राजपत्र'
+                      ? 'National Desk · न्यायपालिका, संवैधानिक कानुन, कार्यपालिका, व्यवस्थापिका र राजनीति'
                       : 'International Desk · Geopolitics, International Law, Courts & World Power'}
                   </p>
                   <h1 className="mt-1 font-editorial text-3xl sm:text-4xl font-bold text-[#18181B] dark:text-[#F4F1EA]">

@@ -265,7 +265,7 @@ export function FrontPageMagazine({
           <div className="px-6 sm:px-7 py-4 bg-[#FFF8F8] dark:bg-[#221515] border-b border-[#F3DCDC] dark:border-[#3A2323] flex items-end justify-between gap-4">
             <div>
               <p className="text-[11px] uppercase tracking-wider font-bold text-[#C8102E] dark:text-[#F87171]">
-                National Desk · नेपाल डेस्क
+                National Desk · न्यायपालिका, कानुन, सरकार र राजनीति
               </p>
               <h2 className="mt-0.5 font-editorial text-2xl sm:text-[28px] font-bold text-[#18181B] dark:text-[#F4F1EA]">
                 नेपाल समाचार

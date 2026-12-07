@@ -16,6 +16,7 @@ import {
 } from './auth.ts';
 import {
   assignDailyTopFifteen,
+  evaluateNepalJudicialRelevance,
   recalculateTopFifteen,
   runRssSync,
   validatePublicHttpUrl,
@@ -121,7 +122,11 @@ export async function handleApiRequest(req: Request): Promise<Response> {
         : 0;
       const isStale = !lastSyncTime || Date.now() - lastSyncTime > STALE_SYNC_MS;
 
-      if (store.articles.length === 0 || isStale) {
+      const needsNepalJudicialUpgrade = store.articles.some(
+        (a) => a.section === 'nepal' && !a.isManual && typeof a.judicialScore !== 'number',
+      );
+
+      if (store.articles.length === 0 || isStale || needsNepalJudicialUpgrade) {
         await runRssSync(3000);
         store = await loadStore();
       }
@@ -130,7 +135,12 @@ export async function handleApiRequest(req: Request): Promise<Response> {
       const category = searchParams.get('category') || 'all';
       const query = (searchParams.get('q') || '').trim().toLowerCase();
 
-      let filtered = store.articles;
+      let filtered = store.articles.filter((a) => {
+        if (a.section === 'nepal' && !a.isManual) {
+          return evaluateNepalJudicialRelevance(`${a.title} ${a.summary}`).keep;
+        }
+        return true;
+      });
       if (section === 'nepal' || section === 'international') {
         filtered = filtered.filter((a) => a.section === section);
       }
