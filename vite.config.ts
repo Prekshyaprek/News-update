@@ -12,14 +12,20 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
+        includeAssets: [
+          'icon.svg',
+          'apple-touch-icon.png',
+          'pwa-192x192.png',
+          'pwa-512x512.png',
+          'pwa-maskable-512x512.png',
+        ],
         manifest: {
           id: '/',
-          name: "Prek's News Updater",
-          short_name: 'Prek News',
-          description: "Prek's personal Nepali & International digital news magazine, Top 15 briefing, and academic study desk.",
-          theme_color: '#FAF9F6',
-          background_color: '#FAF9F6',
+          name: 'Hourly News Updater',
+          short_name: 'Hourly News',
+          description: 'Hourly News Updater — National and International news desks in Nepali and English, Top 15 of the Hour, and academic study desk.',
+          theme_color: '#F6F6F4',
+          background_color: '#F6F6F4',
           display: 'standalone',
           start_url: '/',
           scope: '/',
@@ -45,7 +51,7 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,woff,woff2}'],
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,woff,woff2,ttf}'],
           navigateFallbackDenylist: [/^\/api\//, /^\/\.netlify\//],
           runtimeCaching: [
             {

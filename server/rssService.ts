@@ -14,6 +14,8 @@ import {DEFAULT_FEEDS, loadStore, saveStore} from './store.ts';
 
 const BUILTIN_FEED_URLS = new Set(DEFAULT_FEEDS.map((f) => f.url));
 
+type MediaTag = {$?: {url?: string}} | Array<{$?: {url?: string}}>;
+
 type CustomFeedItem = {
   title?: string;
   link?: string;
@@ -27,8 +29,8 @@ type CustomFeedItem = {
   summary?: string;
   categories?: Array<string | {_?: string}>;
   enclosure?: {url?: string};
-  'media:content'?: {$?: {url?: string}};
-  'media:thumbnail'?: {$?: {url?: string}};
+  'media:content'?: MediaTag;
+  'media:thumbnail'?: MediaTag;
   'content:encoded'?: string;
 };
 
@@ -126,25 +128,47 @@ function htmlToCleanParagraphs(rawHtml: string): string {
     .join('\n\n');
 }
 
+function extractMediaTagUrl(tag?: MediaTag): string | undefined {
+  if (!tag) return undefined;
+  if (Array.isArray(tag)) {
+    for (const entry of tag) {
+      if (entry?.$?.url) return entry.$.url;
+    }
+    return undefined;
+  }
+  return tag.$?.url;
+}
+
+function normalizeNewsImageUrl(raw: string): string | undefined {
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return undefined;
+    }
+    let href = parsed.toString();
+    // Upgrade low-res BBC 240px RSS thumbnails to sharp 800px images
+    if (parsed.hostname === 'ichef.bbci.co.uk') {
+      href = href.replace(/\/ace\/(ws|standard)\/\d+\//i, '/ace/$1/800/');
+    }
+    return href;
+  } catch {
+    return undefined;
+  }
+}
+
 function extractImageUrl(item: CustomFeedItem, rawHtml: string): string | undefined {
   const candidates: Array<string | undefined> = [
+    extractMediaTagUrl(item['media:content']),
+    extractMediaTagUrl(item['media:thumbnail']),
     item.enclosure?.url,
-    item['media:content']?.$?.url,
-    item['media:thumbnail']?.$?.url,
   ];
-  const imgMatch = rawHtml.match(/<img[^>]+src=["']([^"']+)["']/i);
-  if (imgMatch?.[1]) candidates.push(imgMatch[1]);
+  const imgSrcMatch = rawHtml.match(/<img[^>]+(?:data-lazy-src|data-src|src)=["']([^"']+)["']/i);
+  if (imgSrcMatch?.[1]) candidates.push(imgSrcMatch[1]);
 
   for (const candidate of candidates) {
     if (!candidate) continue;
-    try {
-      const parsed = new URL(candidate);
-      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
-        return parsed.toString();
-      }
-    } catch {
-      // skip invalid URLs
-    }
+    const normalized = normalizeNewsImageUrl(candidate);
+    if (normalized) return normalized;
   }
   return undefined;
 }
@@ -284,7 +308,8 @@ async function fetchSingleFeed(
     const items = (parsed.items || []).slice(0, 15);
 
     const mapped: NewsArticle[] = [];
-    for (const item of items) {
+    for (let itemIndex = 0; itemIndex < items.length; itemIndex++) {
+      const item = items[itemIndex];
       const title = decodeHtmlEntities((item.title || '').replace(/\s+/g, ' ').trim());
       if (!title) continue;
 
@@ -294,9 +319,13 @@ async function fetchSingleFeed(
 
       const rawHtml = item['content:encoded'] || item.content || item.summary || item.contentSnippet || '';
       const cleanBody = htmlToCleanParagraphs(rawHtml);
-      const summarySource = cleanBody || decodeHtmlEntities(item.contentSnippet || '').trim() || title;
+      const snippetClean = decodeHtmlEntities(item.contentSnippet || '').replace(/\s+/g, ' ').trim();
+      const summarySource =
+        (cleanBody && cleanBody.length > snippetClean.length ? cleanBody : snippetClean) ||
+        cleanBody ||
+        title;
       const summary =
-        summarySource.length > 260 ? `${summarySource.slice(0, 257).trim()}...` : summarySource;
+        summarySource.length > 300 ? `${summarySource.slice(0, 297).trim()}...` : summarySource;
 
       const link = item.link && /^https?:\/\//i.test(item.link) ? item.link.trim() : undefined;
       const categoryList = (item.categories || [])
@@ -312,6 +341,24 @@ async function fetchSingleFeed(
         : parsedDate.toISOString();
 
       const language = hasDevanagari(title) ? 'ne' : feed.language;
+
+      // Prominence score based on position in the source feed + major portal reach
+      const feedPositionScore = Math.max(0, 15 - itemIndex) * 4;
+      const highReachIds = new Set([
+        'feed-onlinekhabar-np',
+        'feed-setopati-np',
+        'feed-ratopati-np',
+        'feed-bbc-nepali',
+        'feed-gorkhapatra-np',
+        'feed-bbc-world',
+        'feed-aljazeera',
+        'feed-nyt-world',
+        'feed-guardian-world',
+        'feed-thediplomat',
+        'feed-foreignpolicy',
+      ]);
+      const outletWeight = highReachIds.has(feed.id) ? 20 : 8;
+      const popularityScore = feedPositionScore + outletWeight;
 
       mapped.push({
         id: makeStableId(feed.id, link || title),
@@ -331,6 +378,8 @@ async function fetchSingleFeed(
         isBreaking: false,
         academicTakeaway: buildAcademicTakeaway(category, title),
         imageUrl: extractImageUrl(item, rawHtml),
+        viewCount: 0,
+        popularityScore,
       });
     }
 
@@ -371,6 +420,16 @@ function pickDiversePool(
   return picked;
 }
 
+function computeMostViewedScore(article: NewsArticle): number {
+  const views = article.viewCount ?? 0;
+  const popularity = article.popularityScore ?? 10;
+  const pubTime = new Date(article.publishedAt).getTime();
+  const ageHours = Math.max(0, (Date.now() - (Number.isNaN(pubTime) ? Date.now() : pubTime)) / 3_600_000);
+  // Real reader views always dominate; for unclicked items, top feed prominence + hourly freshness rank highest
+  const freshnessScore = Math.max(0, 48 - ageHours * 2);
+  return views * 1000 + popularity + freshnessScore;
+}
+
 export function assignDailyTopFifteen(articles: NewsArticle[]): NewsArticle[] {
   const cleared = articles.map((a) => ({
     ...a,
@@ -380,34 +439,20 @@ export function assignDailyTopFifteen(articles: NewsArticle[]): NewsArticle[] {
 
   const usedIds = new Set<string>();
 
-  // 1) Top 10 Nepali dispatches (ranks 1..10)
+  // 1) Top 10 Nepali dispatches of the hour (most viewed & highest hourly prominence)
   const pinnedNepal = cleared.filter((a) => a.isManual && a.isTopFifteen && a.section === 'nepal');
   pinnedNepal.forEach((a) => usedIds.add(a.id));
 
-  const nepalPriorityCats: NewsCategory[] = [
-    'Law & Gazette',
-    'Parliament & Judiciary',
-    'Government Updates',
-    'Politics',
-    'Economy',
-  ];
-
   const nepalCandidates = cleared
     .filter((a) => a.section === 'nepal' && !usedIds.has(a.id))
-    .sort((a, b) => {
-      const aTime = new Date(a.publishedAt).getTime();
-      const bTime = new Date(b.publishedAt).getTime();
-      const aBoost = nepalPriorityCats.includes(a.category) ? 3_600_000 * 6 : 0;
-      const bBoost = nepalPriorityCats.includes(b.category) ? 3_600_000 * 6 : 0;
-      return bTime + bBoost - (aTime + aBoost);
-    });
+    .sort((a, b) => computeMostViewedScore(b) - computeMostViewedScore(a));
 
   const top10Nepal = [
     ...pinnedNepal.slice(0, 10),
     ...pickDiversePool(nepalCandidates, Math.max(0, 10 - pinnedNepal.length), usedIds),
   ].slice(0, 10);
 
-  // 2) Top 5 International dispatches (ranks 11..15) — Geopolitics & most important only
+  // 2) Top 5 International dispatches of the hour (most viewed geopolitics & world news)
   const pinnedIntl = cleared.filter(
     (a) => a.isManual && a.isTopFifteen && a.section === 'international',
   );
@@ -427,23 +472,11 @@ export function assignDailyTopFifteen(articles: NewsArticle[]): NewsArticle[] {
         !usedIds.has(a.id) &&
         geopoliticalCats.includes(a.category),
     )
-    .sort((a, b) => {
-      const aTime = new Date(a.publishedAt).getTime();
-      const bTime = new Date(b.publishedAt).getTime();
-      const aBoost =
-        a.category === 'World Power' || a.category === 'World & Geopolitics'
-          ? 3_600_000 * 8
-          : 3_600_000 * 4;
-      const bBoost =
-        b.category === 'World Power' || b.category === 'World & Geopolitics'
-          ? 3_600_000 * 8
-          : 3_600_000 * 4;
-      return bTime + bBoost - (aTime + aBoost);
-    });
+    .sort((a, b) => computeMostViewedScore(b) - computeMostViewedScore(a));
 
   const intlFallback = cleared
     .filter((a) => a.section === 'international' && !usedIds.has(a.id))
-    .sort((a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime());
+    .sort((a, b) => computeMostViewedScore(b) - computeMostViewedScore(a));
 
   const neededIntl = Math.max(0, 5 - pinnedIntl.length);
   const pickedGeo = pickDiversePool(intlStrictGeo, neededIntl, usedIds);
@@ -514,10 +547,15 @@ export async function runRssSync(perFeedTimeoutMs = 3000): Promise<{added: numbe
         }
 
         for (const item of result.articles) {
-          if (!freshRssMap.has(item.id)) {
+          const prev = existingRssById.get(item.id);
+          if (!prev) {
             addedCount += 1;
           }
-          freshRssMap.set(item.id, item);
+          freshRssMap.set(item.id, {
+            ...item,
+            viewCount: prev?.viewCount ?? item.viewCount ?? 0,
+            imageUrl: item.imageUrl || prev?.imageUrl,
+          });
         }
       }
 
@@ -526,6 +564,57 @@ export async function runRssSync(perFeedTimeoutMs = 3000): Promise<{added: numbe
       );
       const nepalRss = allRss.filter((a) => a.section === 'nepal').slice(0, 220);
       const intlRss = allRss.filter((a) => a.section === 'international').slice(0, 220);
+
+      // Enrich top lead Nepali and International articles with real news og:image if RSS omitted thumbnail
+      const builtinHosts = new Set(
+        DEFAULT_FEEDS.map((f) => {
+          try {
+            return new URL(f.url).hostname.replace(/^www\./, '');
+          } catch {
+            return '';
+          }
+        }).filter(Boolean),
+      );
+      const toEnrich = [
+        ...nepalRss.filter((a) => !a.imageUrl && a.sourceUrl).slice(0, 6),
+        ...intlRss.filter((a) => !a.imageUrl && a.sourceUrl).slice(0, 3),
+      ];
+      if (toEnrich.length > 0) {
+        await Promise.allSettled(
+          toEnrich.map(async (art) => {
+            if (!art.sourceUrl) return;
+            try {
+              const host = new URL(art.sourceUrl).hostname.replace(/^www\./, '');
+              if (!builtinHosts.has(host)) {
+                const check = await validatePublicHttpUrl(art.sourceUrl);
+                if (!check.ok) return;
+              }
+              const pageRes = await fetch(art.sourceUrl, {
+                signal: AbortSignal.timeout(1600),
+                headers: {
+                  'User-Agent': 'Mozilla/5.0 (compatible; NewsUpdatesBot/1.0)',
+                  Accept: 'text/html',
+                },
+              });
+              if (!pageRes.ok) return;
+              const htmlChunk = (await pageRes.text()).slice(0, 32000);
+              const ogMatch =
+                htmlChunk.match(
+                  /<meta[^>]+(?:property=["']og:image["']|name=["']twitter:image["'])[^>]+content=["']([^"']+)["']/i,
+                ) ||
+                htmlChunk.match(
+                  /<meta[^>]+content=["']([^"']+)["'][^>]+(?:property=["']og:image["']|name=["']twitter:image["'])/i,
+                );
+              if (ogMatch?.[1]) {
+                const img = normalizeNewsImageUrl(decodeHtmlEntities(ogMatch[1]));
+                if (img) art.imageUrl = img;
+              }
+            } catch {
+              // ignore slow page metadata fetch
+            }
+          }),
+        );
+      }
 
       const combined = [...manualArticles, ...nepalRss, ...intlRss].sort(
         (a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime(),

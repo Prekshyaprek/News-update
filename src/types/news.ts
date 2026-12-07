@@ -61,6 +61,8 @@ export interface NewsArticle {
   academicTakeaway?: string;
   legalReference?: string;
   imageUrl?: string;
+  viewCount?: number;
+  popularityScore?: number;
 }
 
 export interface RssFeedSource {

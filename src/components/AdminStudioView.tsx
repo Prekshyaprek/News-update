@@ -477,7 +477,7 @@ export function AdminStudioView({
                   onChange={(e) => setIsTopFifteen(e.target.checked)}
                   className="w-4 h-4 accent-[#1E3A8A]"
                 />
-                Pin to Today&apos;s Top 15
+                Pin to Top 15 of the Hour
               </label>
 
               <label className="inline-flex items-center gap-2 text-xs font-medium cursor-pointer">
@@ -500,7 +500,7 @@ export function AdminStudioView({
               type="submit"
               className="w-full sm:w-auto min-h-[44px] px-6 py-2.5 rounded-md bg-[#1C1917] dark:bg-[#F4F1EA] text-[#FBF9F5] dark:text-[#121110] text-sm font-semibold hover:opacity-90 transition-opacity"
             >
-              {editingId ? 'Save Changes' : 'Publish to Edition'}
+              {editingId ? 'Save Changes' : 'Publish to Desk'}
             </button>
           </form>
         </section>
@@ -558,10 +558,10 @@ export function AdminStudioView({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
           <div>
             <h2 className="font-editorial text-2xl font-bold text-[#1C1917] dark:text-[#F4F1EA]">
-              Hourly RSS Feed Aggregator ({feeds.length} Sources)
+              News Feed Sources ({feeds.length} Sources)
             </h2>
             <p className="mt-1 text-xs text-[#57534E] dark:text-[#A8A29E]">
-              Automatically refreshes every 60 minutes on the backend. Add any public Nepali or International RSS/Atom feed below.
+              Refreshes automatically from Nepali and International outlets. Add any public RSS/Atom feed below.
             </p>
           </div>
           <button

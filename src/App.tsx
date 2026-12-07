@@ -227,9 +227,29 @@ export default function App() {
     window.scrollTo({top: 0, behavior: 'smooth'});
   };
 
+  const handleOpenArticle = useCallback((article: NewsArticle) => {
+    const incremented = {...article, viewCount: (article.viewCount ?? 0) + 1};
+    setActiveArticle(incremented);
+    setArticles((prev) =>
+      prev.map((a) => (a.id === article.id ? {...a, viewCount: (a.viewCount ?? 0) + 1} : a)),
+    );
+    if (navigator.onLine) {
+      fetch(`/api/articles/${encodeURIComponent(article.id)}/view`, {method: 'POST'})
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (data && Array.isArray(data.topFifteen)) {
+            setTopFifteen(data.topFifteen);
+          }
+        })
+        .catch(() => {
+          // ignore view tracking failures offline
+        });
+    }
+  }, []);
+
   const handleSelectBreaking = (articleId: string) => {
     const found = articles.find((a) => a.id === articleId);
-    if (found) setActiveArticle(found);
+    if (found) handleOpenArticle(found);
   };
 
   const searchedArticles = useMemo(() => {
@@ -268,29 +288,36 @@ export default function App() {
         : ['all'];
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#FAF9F6] text-[#1C1917] dark:bg-[#121110] dark:text-[#F4F1EA] pb-20 md:pb-8">
+    <div className="min-h-screen flex flex-col bg-[#F6F6F4] text-[#18181B] dark:bg-[#121110] dark:text-[#F4F1EA] pb-20 md:pb-8">
       {/* 3-Zone Top Navigation Bar */}
-      <header className="border-b border-[#E3DDD3] dark:border-[#2E2A26] bg-[#FAF9F6] dark:bg-[#121110]">
-        <div className="max-w-7xl mx-auto px-5 sm:px-8 lg:px-12 h-16 flex items-center justify-between gap-8">
-          {/* Zone 1: Single-line Brand Wordmark */}
+      <header className="border-b border-[#E5E3DD] dark:border-[#2A2825] bg-[#FFFFFF] dark:bg-[#171614]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-8 lg:px-10 h-16 flex items-center justify-between gap-6">
+          {/* Zone 1: Single-line Brand Wordmark with Newspaper Logo */}
           <button
             type="button"
             onClick={() => handleSelectTab('home')}
-            className="font-editorial text-xl sm:text-2xl font-bold tracking-tight text-[#1C1917] dark:text-[#F4F1EA] whitespace-nowrap shrink-0 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2C4A6E]"
+            className="inline-flex items-center gap-2.5 font-editorial text-lg sm:text-xl font-bold tracking-tight text-[#18181B] dark:text-[#F4F1EA] whitespace-nowrap shrink-0 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8]"
           >
-            Prek&apos;s News Updater
+            <img
+              src="/icon.svg"
+              alt=""
+              width={32}
+              height={32}
+              className="w-8 h-8 rounded-md shrink-0"
+            />
+            <span>Hourly News Updater</span>
           </button>
 
           {/* Zone 2: 5 Concise Single-Line Navigation Links */}
           <nav
             aria-label="Primary sections"
-            className="hidden md:flex items-center gap-6 text-sm font-medium"
+            className="hidden md:flex items-center gap-5 lg:gap-6 text-[13.5px] font-medium"
           >
             {(
               [
                 ['home', 'Front Page'],
-                ['top15', 'Top 15'],
-                ['nepal', 'Nepal News'],
+                ['top15', 'Top 15 of the Hour'],
+                ['nepal', 'Nepal Desk'],
                 ['international', 'International'],
                 ['study', 'Study Desk'],
               ] as const
@@ -303,8 +330,8 @@ export default function App() {
                   onClick={() => handleSelectTab(tabKey)}
                   className={`py-1 whitespace-nowrap shrink-0 transition-colors border-b-2 ${
                     isActive
-                      ? 'border-[#991B1B] dark:border-[#F87171] text-[#1C1917] dark:text-[#F4F1EA] font-semibold'
-                      : 'border-transparent text-[#57534E] dark:text-[#A8A29E] hover:text-[#1C1917] dark:hover:text-[#F4F1EA]'
+                      ? 'border-[#C8102E] dark:border-[#F87171] text-[#18181B] dark:text-[#F4F1EA] font-bold'
+                      : 'border-transparent text-[#52525B] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-[#F4F1EA]'
                   }`}
                 >
                   {label}
@@ -343,8 +370,8 @@ export default function App() {
         onSelectBreaking={handleSelectBreaking}
       />
 
-      {/* Main Content Container with Generous Magazine Margins */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-5 sm:px-8 lg:px-12">
+      {/* Main Content Container with Crisp Editorial Margins */}
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-8 lg:px-10">
         {activeTab === 'top15' ? (
           <TopFifteenBriefing
             topFifteen={topFifteen}
@@ -352,7 +379,7 @@ export default function App() {
             isSyncing={isSyncing}
             onRetrySync={handleSyncNow}
             savedIds={savedIds}
-            onOpenArticle={setActiveArticle}
+            onOpenArticle={handleOpenArticle}
             onToggleSave={handleToggleSave}
             onStartQuiz={() => handleSelectTab('study')}
           />
@@ -361,7 +388,7 @@ export default function App() {
             savedArticles={savedArticles}
             studyNotes={studyNotes}
             quizQuestions={quizQuestions}
-            onOpenArticle={setActiveArticle}
+            onOpenArticle={handleOpenArticle}
             onRemoveSaved={handleToggleSave}
             onDeleteNote={handleDeleteNote}
           />
@@ -377,21 +404,21 @@ export default function App() {
           />
         ) : activeTab === 'home' ? (
           <>
-            {/* Calm Front Page Header & Quick Search */}
-            <div className="pt-8 pb-2 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+            {/* Clean Front Page Header & Quick Search */}
+            <div className="pt-7 pb-1 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
               <div>
-                <p className="text-xs uppercase tracking-widest font-semibold text-[#57534E] dark:text-[#A8A29E]">
-                  Daily Magazine · Rule of 5 Edition
+                <p className="text-xs uppercase tracking-wider font-bold text-[#52525B] dark:text-[#A1A1AA]">
+                  National Desk &amp; International Desk
                 </p>
-                <h1 className="mt-1 font-editorial text-3xl sm:text-4xl font-bold text-[#1C1917] dark:text-[#F4F1EA]">
-                  National &amp; International Front Page
+                <h1 className="mt-1 font-editorial text-2xl sm:text-3xl font-bold text-[#18181B] dark:text-[#F4F1EA]">
+                  Today&apos;s Front Page
                 </h1>
               </div>
 
               <div className="flex items-center gap-3">
                 <div className="relative w-full sm:w-64">
                   <Search
-                    className="w-4 h-4 text-[#78716C] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                    className="w-4 h-4 text-[#71717A] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
                     aria-hidden="true"
                   />
                   <input
@@ -400,30 +427,30 @@ export default function App() {
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Search नेपाली or English..."
                     aria-label="Search news headlines"
-                    className="w-full min-h-[40px] pl-9 pr-3 rounded-md border border-[#D6CEBE] dark:border-[#3A3530] bg-[#FFFFFF] dark:bg-[#191715] text-xs text-[#1C1917] dark:text-[#F4F1EA] placeholder:text-[#78716C] focus:outline-none focus:border-[#2C4A6E]"
+                    className="w-full min-h-[40px] pl-9 pr-3 rounded-md border border-[#E4E4E7] dark:border-[#302D29] bg-[#FFFFFF] dark:bg-[#191715] text-xs text-[#18181B] dark:text-[#F4F1EA] placeholder:text-[#71717A] focus:outline-none focus:border-[#1D4ED8]"
                   />
                 </div>
 
                 <button
                   type="button"
                   onClick={() => handleSelectTab('top15')}
-                  className="px-3.5 py-2 min-h-[40px] text-xs font-semibold rounded-md border border-[#D6CEBE] dark:border-[#3A3530] bg-[#FFFFFF] dark:bg-[#191715] hover:border-[#991B1B] transition-colors whitespace-nowrap shrink-0"
+                  className="px-3.5 py-2 min-h-[40px] text-xs font-semibold rounded-md border border-[#E4E4E7] dark:border-[#302D29] bg-[#FFFFFF] dark:bg-[#191715] hover:border-[#C8102E] transition-colors whitespace-nowrap shrink-0"
                 >
-                  Open Top 15
+                  Top 15 of the Hour
                 </button>
               </div>
             </div>
 
             {fetchError && articles.length === 0 && !loading && (
-              <div className="mt-6 rounded-xl border border-[#EAD4D0] dark:border-[#392222] bg-[#FCF5F4] dark:bg-[#1B1313] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <p className="text-xs sm:text-sm text-[#991B1B] dark:text-[#FCA5A5] font-medium">
+              <div className="mt-6 rounded-xl border border-[#F3DCDC] dark:border-[#392222] bg-[#FFF8F8] dark:bg-[#1B1313] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <p className="text-xs sm:text-sm text-[#C8102E] dark:text-[#FCA5A5] font-medium">
                   {fetchError}
                 </p>
                 <button
                   type="button"
                   onClick={handleSyncNow}
                   disabled={isSyncing}
-                  className="px-4 py-2 min-h-[38px] text-xs font-semibold rounded-md bg-[#991B1B] text-white hover:opacity-90 disabled:opacity-60 whitespace-nowrap shrink-0"
+                  className="px-4 py-2 min-h-[38px] text-xs font-semibold rounded-md bg-[#C8102E] text-white hover:opacity-90 disabled:opacity-60 whitespace-nowrap shrink-0"
                 >
                   {isSyncing ? 'Syncing Feeds...' : 'Retry Sync'}
                 </button>
@@ -431,8 +458,8 @@ export default function App() {
             )}
 
             {loading ? (
-              <div className="py-16 text-center text-sm text-[#57534E] dark:text-[#A8A29E]">
-                Loading today&apos;s edition...
+              <div className="py-16 text-center text-sm text-[#52525B] dark:text-[#A1A1AA]">
+                समाचार लोड हुँदैछ... Loading today&apos;s news...
               </div>
             ) : (
               <FrontPageMagazine
@@ -442,40 +469,46 @@ export default function App() {
                 isSyncing={isSyncing}
                 onRetrySync={handleSyncNow}
                 savedIds={savedIds}
-                onOpenArticle={setActiveArticle}
+                onOpenArticle={handleOpenArticle}
                 onToggleSave={handleToggleSave}
                 onNavigateSection={(sec) => handleSelectTab(sec)}
               />
             )}
           </>
         ) : (
-          /* Dedicated Full Section View (Nepal News or International News) */
+          /* Dedicated Full Desk View (National Desk or International Desk) */
           <section
-            aria-label={activeTab === 'nepal' ? 'Nepal News Desk' : 'International News Desk'}
-            className="py-8 sm:py-10"
+            aria-label={activeTab === 'nepal' ? 'National Desk' : 'International Desk'}
+            className="py-7 sm:py-9"
           >
             <div
-              className={`rounded-2xl border p-6 sm:p-8 ${
+              className={`rounded-xl border border-[#E7E5E4] dark:border-[#2E2A26] border-t-[3px] bg-[#FFFFFF] dark:bg-[#181715] overflow-hidden ${
                 activeTab === 'nepal'
-                  ? 'border-[#EAD4D0] dark:border-[#392222] bg-[#FCF5F4] dark:bg-[#1B1313]'
-                  : 'border-[#D3DEE9] dark:border-[#243242] bg-[#F1F5F8] dark:bg-[#131820]'
+                  ? 'border-t-[#C8102E] dark:border-t-[#EF4444]'
+                  : 'border-t-[#1D4ED8] dark:border-t-[#60A5FA]'
               }`}
             >
-              <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-5 border-b border-black/10 dark:border-white/10">
+              <div
+                className={`px-6 sm:px-8 py-5 border-b flex flex-col lg:flex-row lg:items-end justify-between gap-4 ${
+                  activeTab === 'nepal'
+                    ? 'bg-[#FFF8F8] dark:bg-[#221515] border-[#F3DCDC] dark:border-[#3A2323]'
+                    : 'bg-[#F6F9FF] dark:bg-[#141B26] border-[#DCE6F5] dark:border-[#243242]'
+                }`}
+              >
                 <div>
                   <p
-                    className={`text-xs uppercase tracking-widest font-semibold ${
+                    className={`text-xs uppercase tracking-wider font-bold ${
                       activeTab === 'nepal'
-                        ? 'text-[#991B1B] dark:text-[#F87171]'
-                        : 'text-[#2C4A6E] dark:text-[#93C5FD]'
+                        ? 'text-[#C8102E] dark:text-[#F87171]'
+                        : 'text-[#1D4ED8] dark:text-[#60A5FA]'
                     }`}
                   >
                     {activeTab === 'nepal'
-                      ? 'नेपाल समाचार · राजनीति, सरकार, संसद, न्यायपालिका र राजपत्र'
-                      : 'Global Desk · Geopolitics, International Law, Courts & World Power'}
+                      ? 'National Desk · नेपाल डेस्क · राजनीति, सरकार, संसद, न्यायपालिका र राजपत्र'
+                      : 'International Desk · Geopolitics, International Law, Courts & World Power'}
                   </p>
-                  <h1 className="mt-1.5 font-editorial text-3xl sm:text-4xl font-bold text-[#1C1917] dark:text-[#F4F1EA]">
-                    {activeTab === 'nepal' ? 'नेपाल समाचार (Nepal News)' : 'International News'}
+                  <h1 className="mt-1 font-editorial text-3xl sm:text-4xl font-bold text-[#18181B] dark:text-[#F4F1EA]">
+                    {activeTab === 'nepal' ? 'नेपाल समाचार (National Desk)' : 'International Desk'}
                   </h1>
                 </div>
 
@@ -497,85 +530,88 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Desk Category Filter Controls */}
-              <div className="mt-5 flex items-center gap-2 overflow-x-auto pb-2">
-                {activeCategoryChoices.map((cat) => {
-                  const active = selectedCategory === cat;
-                  return (
-                    <button
-                      key={cat}
-                      type="button"
-                      onClick={() => setSelectedCategory(cat)}
-                      className={`px-3.5 py-2 min-h-[40px] text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 ${
-                        active
-                          ? activeTab === 'nepal'
-                            ? 'bg-[#991B1B] text-white border-transparent'
-                            : 'bg-[#2C4A6E] text-white border-transparent'
-                          : 'bg-[#FFFFFF] dark:bg-[#191715] text-[#44403C] dark:text-[#D6D3D1] border-[#E3DDD3] dark:border-[#2E2A26] hover:border-current'
-                      }`}
-                    >
-                      {cat === 'all' ? 'All Desks' : cat}
-                    </button>
-                  );
-                })}
-              </div>
+              <div className="p-6 sm:p-8">
+                {/* Desk Category Filter Controls */}
+                <div className="flex items-center gap-2 overflow-x-auto pb-2">
+                  {activeCategoryChoices.map((cat) => {
+                    const active = selectedCategory === cat;
+                    return (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => setSelectedCategory(cat)}
+                        className={`px-3.5 py-2 min-h-[38px] text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 ${
+                          active
+                            ? activeTab === 'nepal'
+                              ? 'bg-[#C8102E] text-white border-transparent'
+                              : 'bg-[#1D4ED8] text-white border-transparent'
+                            : 'bg-[#FAFAFA] dark:bg-[#1F1D1A] text-[#3F3F46] dark:text-[#D4D4D8] border-[#E4E4E7] dark:border-[#2E2A26] hover:border-current'
+                        }`}
+                      >
+                        {cat === 'all' ? 'All Desks' : cat}
+                      </button>
+                    );
+                  })}
+                </div>
 
-              {loading || isSyncing ? (
-                <div className="my-8 p-8 text-center text-sm text-[#57534E] dark:text-[#A8A29E]">
-                  {activeTab === 'nepal' ? 'नेपाली समाचार लोड हुँदैछ...' : 'Loading global dispatches...'}
-                </div>
-              ) : sectionFilteredArticles.length === 0 ? (
-                <div className="my-8 p-8 rounded-xl border border-dashed border-[#D6CEBE] dark:border-[#3A3530] text-center space-y-3">
-                  <p className="font-editorial text-lg font-semibold">
-                    {articles.length === 0 ? 'No stories synced yet' : 'No matching stories in this desk'}
-                  </p>
-                  <p className="text-xs text-[#57534E] dark:text-[#A8A29E]">
-                    {articles.length === 0
-                      ? 'Tap Sync Live Feeds to pull the latest headlines.'
-                      : 'Select All Desks or clear the search query to browse every story.'}
-                  </p>
-                  {articles.length === 0 && (
-                    <button
-                      type="button"
-                      onClick={handleSyncNow}
-                      className="px-4 py-2 min-h-[38px] text-xs font-semibold rounded-md bg-[#991B1B] text-white hover:opacity-90"
-                    >
-                      Sync Live Feeds
-                    </button>
-                  )}
-                </div>
-              ) : (
-                <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-x-10">
-                  {sectionFilteredArticles.map((art) => (
-                    <ArticleCard
-                      key={art.id}
-                      article={art}
-                      isSaved={savedIds.has(art.id)}
-                      onOpen={setActiveArticle}
-                      onToggleSave={handleToggleSave}
-                    />
-                  ))}
-                </div>
-              )}
+                {loading || isSyncing ? (
+                  <div className="my-8 p-8 text-center text-sm text-[#52525B] dark:text-[#A1A1AA]">
+                    {activeTab === 'nepal' ? 'नेपाली समाचार लोड हुँदैछ...' : 'Loading global dispatches...'}
+                  </div>
+                ) : sectionFilteredArticles.length === 0 ? (
+                  <div className="my-8 p-8 rounded-xl border border-dashed border-[#D4D4D8] dark:border-[#3A3530] text-center space-y-3">
+                    <p className="font-editorial text-lg font-semibold">
+                      {articles.length === 0 ? 'No stories synced yet' : 'No matching stories in this desk'}
+                    </p>
+                    <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                      {articles.length === 0
+                        ? 'Tap Sync Live Feeds to pull the latest headlines.'
+                        : 'Select All Desks or clear the search query to browse every story.'}
+                    </p>
+                    {articles.length === 0 && (
+                      <button
+                        type="button"
+                        onClick={handleSyncNow}
+                        className="px-4 py-2 min-h-[38px] text-xs font-semibold rounded-md bg-[#C8102E] text-white hover:opacity-90"
+                      >
+                        Sync Live Feeds
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="mt-3 grid grid-cols-1 md:grid-cols-2 gap-x-10">
+                    {sectionFilteredArticles.map((art) => (
+                      <ArticleCard
+                        key={art.id}
+                        article={art}
+                        isSaved={savedIds.has(art.id)}
+                        onOpen={handleOpenArticle}
+                        onToggleSave={handleToggleSave}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           </section>
         )}
       </main>
 
       {/* Quiet Editorial Footer */}
-      <footer className="border-t border-[#E3DDD3] dark:border-[#2E2A26] py-6 px-5 sm:px-8 lg:px-12 text-xs text-[#57534E] dark:text-[#A8A29E]">
+      <footer className="border-t border-[#E5E3DD] dark:border-[#2A2825] bg-[#FFFFFF] dark:bg-[#171614] py-6 px-4 sm:px-8 lg:px-10 text-xs text-[#52525B] dark:text-[#A1A1AA]">
         <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3">
-          <p className="font-editorial text-sm text-[#1C1917] dark:text-[#F4F1EA]">
-            Prek&apos;s News Updater — Personal Bilingual Digital Magazine
+          <p className="inline-flex items-center gap-2 font-editorial font-semibold text-sm text-[#18181B] dark:text-[#F4F1EA]">
+            <img src="/icon.svg" alt="" width={20} height={20} className="w-5 h-5 rounded shrink-0" />
+            <span>Hourly News Updater</span>
           </p>
-          <p className="font-tabular">Hourly RSS Sync · Offline Vault Ready</p>
+          <p>National Desk &amp; International Desk</p>
         </div>
       </footer>
 
       {/* Mobile Bottom Thumb-Zone Tab Bar (md:hidden) */}
       <nav
         aria-label="Mobile navigation"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-30 h-15 bg-[#FAF9F6]/95 dark:bg-[#121110]/95 backdrop-blur-md border-t border-[#E3DDD3] dark:border-[#2E2A26] grid grid-cols-5 items-center"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-30 h-15 bg-[#FFFFFF]/95 dark:bg-[#171614]/95 backdrop-blur-md border-t border-[#E5E3DD] dark:border-[#2A2825] grid grid-cols-5 items-center"
       >
         {(
           [
@@ -594,8 +630,8 @@ export default function App() {
               onClick={() => handleSelectTab(tabKey)}
               className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors ${
                 active
-                  ? 'text-[#991B1B] dark:text-[#F87171] font-semibold'
-                  : 'text-[#57534E] dark:text-[#A8A29E]'
+                  ? 'text-[#C8102E] dark:text-[#F87171] font-semibold'
+                  : 'text-[#52525B] dark:text-[#A1A1AA]'
               }`}
             >
               <Icon className="w-5 h-5" aria-hidden="true" />

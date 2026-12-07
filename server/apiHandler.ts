@@ -14,7 +14,12 @@ import {
   verifyAdminPasscode,
   verifyBearerAuth,
 } from './auth.ts';
-import {recalculateTopFifteen, runRssSync, validatePublicHttpUrl} from './rssService.ts';
+import {
+  assignDailyTopFifteen,
+  recalculateTopFifteen,
+  runRssSync,
+  validatePublicHttpUrl,
+} from './rssService.ts';
 import {loadStore, saveStore} from './store.ts';
 
 const STALE_SYNC_MS = 55 * 60 * 1000;
@@ -238,6 +243,30 @@ export async function handleApiRequest(req: Request): Promise<Response> {
       return jsonResponse({token});
     }
 
+    // POST /api/articles/:id/view (Public view tracking for Top 15 of the Hour)
+    if (method === 'POST' && pathname.startsWith('/api/articles/') && pathname.endsWith('/view')) {
+      const id = decodeURIComponent(
+        pathname.slice('/api/articles/'.length, pathname.length - '/view'.length),
+      );
+      const store = await loadStore();
+      const target = store.articles.find((a) => a.id === id);
+      if (!target) {
+        return jsonResponse({error: 'Article not found.'}, 404);
+      }
+      target.viewCount = (target.viewCount ?? 0) + 1;
+      store.articles = assignDailyTopFifteen(store.articles);
+      await saveStore(store);
+      const topFifteen = store.articles
+        .filter((a) => a.isTopFifteen)
+        .sort((a, b) => (a.topFifteenRank ?? 99) - (b.topFifteenRank ?? 99))
+        .slice(0, 15);
+      return jsonResponse({
+        viewCount: target.viewCount,
+        topFifteen,
+      });
+    }
+
+    // --- Protected Studio Routes ---
     // POST /api/articles
     if (method === 'POST' && pathname === '/api/articles') {
       const authError = await verifyBearerAuth(req);

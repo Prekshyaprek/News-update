@@ -22,62 +22,82 @@ function formatRelativeTime(iso: string): string {
 
 export function ArticleCard({article, isSaved, onOpen, onToggleSave}: ArticleCardProps) {
   const safeExternalUrl = isSafeHttpUrl(article.sourceUrl) ? article.sourceUrl : undefined;
+  const safeImage = isSafeHttpUrl(article.imageUrl) ? article.imageUrl : undefined;
 
   return (
-    <article className="group flex flex-col justify-between py-5 border-b border-[#E3DDD3] dark:border-[#2E2A26] transition-colors">
-      <div>
-        {/* Quiet 1-line unboxed metadata kicker */}
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#57534E] dark:text-[#A8A29E]">
-          <span
-            className={`font-semibold ${
-              article.section === 'nepal'
-                ? 'text-[#991B1B] dark:text-[#F87171]'
-                : 'text-[#1E3A8A] dark:text-[#93C5FD]'
-            }`}
+    <article className="group flex flex-col justify-between py-5 border-b border-[#EFECE6] dark:border-[#2A2623] transition-colors">
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0 flex-1">
+          {/* Quiet 1-line unboxed metadata kicker */}
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#52525B] dark:text-[#A1A1AA]">
+            <span
+              className={`font-bold ${
+                article.section === 'nepal'
+                  ? 'text-[#C8102E] dark:text-[#F87171]'
+                  : 'text-[#1D4ED8] dark:text-[#60A5FA]'
+              }`}
+            >
+              {article.section === 'nepal' ? 'National Desk' : 'International Desk'}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>{article.category}</span>
+            <span aria-hidden="true">·</span>
+            <span className="font-medium text-[#3F3F46] dark:text-[#D4D4D8]">{article.sourceName}</span>
+            <span aria-hidden="true">·</span>
+            <span className="font-tabular">{formatRelativeTime(article.publishedAt)}</span>
+            {article.isManual && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="font-medium text-[#78350F] dark:text-[#FBBF24]">Personal Desk</span>
+              </>
+            )}
+          </div>
+
+          {/* Headline */}
+          <button
+            type="button"
+            onClick={() => onOpen(article)}
+            className="mt-2 text-left block w-full focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8]"
           >
-            {article.section === 'nepal' ? 'Nepal' : 'International'}
-          </span>
-          <span aria-hidden="true">·</span>
-          <span>{article.category}</span>
-          <span aria-hidden="true">·</span>
-          <span>{article.sourceName}</span>
-          <span aria-hidden="true">·</span>
-          <span className="font-tabular">{formatRelativeTime(article.publishedAt)}</span>
-          {article.isManual && (
-            <>
-              <span aria-hidden="true">·</span>
-              <span className="font-medium text-[#78350F] dark:text-[#FBBF24]">Personal Desk</span>
-            </>
-          )}
+            <h3
+              className={`font-editorial text-[19px] sm:text-[21px] font-bold leading-[1.4] text-[#18181B] dark:text-[#F4F1EA] ${
+                article.section === 'nepal'
+                  ? 'group-hover:text-[#C8102E] dark:group-hover:text-[#F87171]'
+                  : 'group-hover:text-[#1D4ED8] dark:group-hover:text-[#60A5FA]'
+              } transition-colors headline-balance`}
+            >
+              {article.title}
+            </h3>
+            {article.titleNe && (
+              <p className="mt-1 text-base font-medium leading-relaxed text-[#3F3F46] dark:text-[#D4D4D8]">
+                {article.titleNe}
+              </p>
+            )}
+          </button>
+
+          {/* 2+ line summary */}
+          <p className="mt-2.5 text-[14px] leading-[1.65] text-[#52525B] dark:text-[#A1A1AA] line-clamp-3">
+            {article.summary}
+          </p>
         </div>
 
-        {/* Headline */}
-        <button
-          type="button"
-          onClick={() => onOpen(article)}
-          className="mt-2 text-left block w-full focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1E3A8A]"
-        >
-          <h3 className="font-editorial text-xl sm:text-[22px] font-semibold leading-[1.45] text-[#1C1917] dark:text-[#F4F1EA] group-hover:text-[#991B1B] dark:group-hover:text-[#F87171] transition-colors headline-balance">
-            {article.title}
-          </h3>
-          {article.titleNe && (
-            <p className="mt-1 text-base font-medium leading-relaxed text-[#44403C] dark:text-[#D6D3D1]">
-              {article.titleNe}
-            </p>
-          )}
-        </button>
-
-        {/* Concise Deck */}
-        <p className="mt-3 text-[15px] leading-[1.75] text-[#44403C] dark:text-[#D6D3D1] line-clamp-3">
-          {article.summary}
-        </p>
-
-        {/* Academic takeaway if present */}
-        {article.academicTakeaway && (
-          <p className="mt-2.5 text-xs leading-relaxed text-[#57534E] dark:text-[#A8A29E]">
-            <span className="font-semibold text-[#1C1917] dark:text-[#E7E5E4]">Study Angle: </span>
-            {article.academicTakeaway}
-          </p>
+        {safeImage && (
+          <button
+            type="button"
+            onClick={() => onOpen(article)}
+            aria-label={`Open ${article.title}`}
+            className="mt-1 w-24 h-[68px] sm:w-28 sm:h-[78px] rounded-md overflow-hidden shrink-0 bg-[#F4F4F5] dark:bg-[#27272A]"
+          >
+            <img
+              src={safeImage}
+              alt={article.title}
+              referrerPolicy="no-referrer"
+              onError={(e) => {
+                (e.currentTarget.parentElement as HTMLElement | null)?.classList.add('hidden');
+              }}
+              className="w-full h-full object-cover"
+            />
+          </button>
         )}
       </div>
 
@@ -87,7 +107,7 @@ export function ArticleCard({article, isSaved, onOpen, onToggleSave}: ArticleCar
           <button
             type="button"
             onClick={() => onOpen(article)}
-            className="min-h-[40px] px-1 text-xs font-semibold text-[#1C1917] dark:text-[#F4F1EA] underline decoration-[#D6CEBE] dark:decoration-[#57534E] underline-offset-4 hover:decoration-[#991B1B] transition-colors whitespace-nowrap"
+            className="min-h-[38px] px-1 text-xs font-semibold text-[#18181B] dark:text-[#F4F1EA] underline decoration-[#D4D4D8] dark:decoration-[#52525B] underline-offset-4 hover:decoration-[#C8102E] transition-colors whitespace-nowrap"
           >
             Read Dispatch ({article.readTimeMinutes} min)
           </button>
@@ -97,7 +117,7 @@ export function ArticleCard({article, isSaved, onOpen, onToggleSave}: ArticleCar
               href={safeExternalUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 min-h-[40px] px-1 text-xs text-[#57534E] dark:text-[#A8A29E] hover:text-[#1C1917] dark:hover:text-[#F4F1EA] transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-1 min-h-[38px] px-1 text-xs text-[#52525B] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-[#F4F1EA] transition-colors whitespace-nowrap"
             >
               Source
               <ExternalLink className="w-3 h-3" aria-hidden="true" />
@@ -109,11 +129,11 @@ export function ArticleCard({article, isSaved, onOpen, onToggleSave}: ArticleCar
           type="button"
           onClick={() => onToggleSave(article)}
           aria-label={isSaved ? 'Remove from offline reading vault' : 'Save for offline reading'}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[40px] text-xs font-medium rounded-md border border-[#E3DDD3] dark:border-[#2E2A26] text-[#44403C] dark:text-[#D6D3D1] hover:border-[#1E3A8A] dark:hover:border-[#60A5FA] transition-colors whitespace-nowrap shrink-0"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] text-xs font-medium rounded-md border border-[#E4E4E7] dark:border-[#2E2A26] text-[#3F3F46] dark:text-[#D4D4D8] hover:border-[#1D4ED8] dark:hover:border-[#60A5FA] transition-colors whitespace-nowrap shrink-0"
         >
           {isSaved ? (
             <>
-              <BookmarkCheck className="w-3.5 h-3.5 text-[#1E3A8A] dark:text-[#60A5FA]" aria-hidden="true" />
+              <BookmarkCheck className="w-3.5 h-3.5 text-[#1D4ED8] dark:text-[#60A5FA]" aria-hidden="true" />
               Saved Offline
             </>
           ) : (
