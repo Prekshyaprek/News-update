@@ -23,7 +23,7 @@ import {
 } from './rssService.ts';
 import {loadStore, saveStore} from './store.ts';
 
-const STALE_SYNC_MS = 55 * 60 * 1000;
+const STALE_SYNC_MS = 15 * 1000;
 const MAX_JSON_BODY_BYTES = 1024 * 1024;
 let lastManualSyncAt = 0;
 
@@ -122,11 +122,17 @@ export async function handleApiRequest(req: Request): Promise<Response> {
         : 0;
       const isStale = !lastSyncTime || Date.now() - lastSyncTime > STALE_SYNC_MS;
 
+      const wantsFresh = searchParams.get('fresh') === '1';
       const needsNepalJudicialUpgrade = store.articles.some(
         (a) => a.section === 'nepal' && !a.isManual && typeof a.judicialScore !== 'number',
       );
 
-      if (store.articles.length === 0 || isStale || needsNepalJudicialUpgrade) {
+      if (
+        store.articles.length === 0 ||
+        isStale ||
+        needsNepalJudicialUpgrade ||
+        (wantsFresh && Date.now() - lastSyncTime > 4_000)
+      ) {
         await runRssSync(3000);
         store = await loadStore();
       }
@@ -196,7 +202,7 @@ export async function handleApiRequest(req: Request): Promise<Response> {
     // POST /api/sync
     if (method === 'POST' && pathname === '/api/sync') {
       const now = Date.now();
-      if (now - lastManualSyncAt < 10_000) {
+      if (now - lastManualSyncAt < 3_000) {
         const store = await loadStore();
         return jsonResponse({
           added: 0,

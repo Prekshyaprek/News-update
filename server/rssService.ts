@@ -561,7 +561,10 @@ export function assignDailyTopFifteen(articles: NewsArticle[]): NewsArticle[] {
 
 let activeSyncPromise: Promise<{added: number; total: number}> | null = null;
 
-export async function runRssSync(perFeedTimeoutMs = 3000): Promise<{added: number; total: number}> {
+export async function runRssSync(
+  perFeedTimeoutMs = 3000,
+  options?: {forceTopFifteen?: boolean},
+): Promise<{added: number; total: number}> {
   if (activeSyncPromise) {
     return activeSyncPromise;
   }
@@ -620,6 +623,8 @@ export async function runRssSync(perFeedTimeoutMs = 3000): Promise<{added: numbe
             ...item,
             viewCount: prev?.viewCount ?? item.viewCount ?? 0,
             imageUrl: item.imageUrl || prev?.imageUrl,
+            isTopFifteen: prev?.isTopFifteen ?? false,
+            topFifteenRank: prev?.topFifteenRank,
           });
         }
       }
@@ -627,16 +632,28 @@ export async function runRssSync(perFeedTimeoutMs = 3000): Promise<{added: numbe
       const allRss = Array.from(freshRssMap.values()).sort(
         (a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime(),
       );
-      const nepalRss = allRss
+      const nepalAll = allRss
         .filter((a) => a.section === 'nepal')
         .sort((a, b) => {
           const scoreA = (a.judicialScore ?? 0) + Math.max(0, 48 - (Date.now() - new Date(a.publishedAt).getTime()) / 3_600_000);
           const scoreB = (b.judicialScore ?? 0) + Math.max(0, 48 - (Date.now() - new Date(b.publishedAt).getTime()) / 3_600_000);
           if (scoreB !== scoreA) return scoreB - scoreA;
           return new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime();
-        })
-        .slice(0, 220);
-      const intlRss = allRss.filter((a) => a.section === 'international').slice(0, 220);
+        });
+      const nepalTopSlice = nepalAll.slice(0, 220);
+      const nepalSliceIds = new Set(nepalTopSlice.map((a) => a.id));
+      const nepalRss = [
+        ...nepalTopSlice,
+        ...nepalAll.filter((a) => a.isTopFifteen && !nepalSliceIds.has(a.id)),
+      ];
+
+      const intlAll = allRss.filter((a) => a.section === 'international');
+      const intlTopSlice = intlAll.slice(0, 220);
+      const intlSliceIds = new Set(intlTopSlice.map((a) => a.id));
+      const intlRss = [
+        ...intlTopSlice,
+        ...intlAll.filter((a) => a.isTopFifteen && !intlSliceIds.has(a.id)),
+      ];
 
       // Enrich top lead Nepali and International articles with real news og:image if RSS omitted thumbnail
       const builtinHosts = new Set(
@@ -693,11 +710,28 @@ export async function runRssSync(perFeedTimeoutMs = 3000): Promise<{added: numbe
         (a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime(),
       );
 
-      const ranked = assignDailyTopFifteen(combined);
+      const TOP_FIFTEEN_HOURLY_MS = 60 * 60 * 1000;
+      const lastTopFifteenAt = store.syncMeta.topFifteenUpdatedAt
+        ? new Date(store.syncMeta.topFifteenUpdatedAt).getTime()
+        : 0;
+      const currentTopFifteenCount = combined.filter((a) => a.isTopFifteen).length;
+      const shouldRefreshTopFifteen =
+        Boolean(options?.forceTopFifteen) ||
+        currentTopFifteenCount < 15 ||
+        !lastTopFifteenAt ||
+        Date.now() - lastTopFifteenAt >= TOP_FIFTEEN_HOURLY_MS;
+
+      const ranked = shouldRefreshTopFifteen ? assignDailyTopFifteen(combined) : combined;
       store.articles = ranked;
       store.syncMeta.lastSyncedAt = nowIso;
+      if (shouldRefreshTopFifteen) {
+        store.syncMeta.topFifteenUpdatedAt = nowIso;
+      }
+      const nextHourlyBase = store.syncMeta.topFifteenUpdatedAt
+        ? new Date(store.syncMeta.topFifteenUpdatedAt).getTime()
+        : Date.now();
       store.syncMeta.nextSyncAt = new Date(
-        Date.now() + store.syncMeta.syncIntervalMinutes * 60 * 1000,
+        nextHourlyBase + store.syncMeta.syncIntervalMinutes * 60 * 1000,
       ).toISOString();
       store.syncMeta.isSyncing = false;
       await saveStore(store);

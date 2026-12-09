@@ -83,6 +83,7 @@ export interface RssFeedSource {
 export interface SyncMeta {
   lastSyncedAt: string | null;
   nextSyncAt: string | null;
+  topFifteenUpdatedAt?: string | null;
   syncIntervalMinutes: number;
   isSyncing: boolean;
   totalArticles: number;

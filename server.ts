@@ -24,7 +24,7 @@ async function startServer() {
   });
 
   const syncTimer = setInterval(() => {
-    runRssSync(7000).catch((err) => {
+    runRssSync(7000, {forceTopFifteen: true}).catch((err) => {
       console.error('Scheduled hourly RSS sync error:', err);
     });
   }, HOURLY_MS);

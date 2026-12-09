@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useMemo, useState} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {BookOpen, Globe2, Home, ListOrdered, Newspaper, Search} from 'lucide-react';
 import {AdminStudioView} from './components/AdminStudioView';
 import {ArticleCard} from './components/ArticleCard';
@@ -69,6 +69,13 @@ export default function App() {
   const [savedArticles, setSavedArticles] = useState<NewsArticle[]>([]);
   const [studyNotes, setStudyNotes] = useState<StudyNote[]>([]);
   const [authToken, setAuthToken] = useState<string | null>(null);
+  const [pullDistance, setPullDistance] = useState(0);
+
+  const isSyncingRef = useRef(false);
+  const lastLiveFetchAtRef = useRef(0);
+  const lastScrollYRef = useRef(0);
+  const pullStartYRef = useRef<number | null>(null);
+  const pullDistanceRef = useRef(0);
 
   const savedIds = useMemo(() => new Set(savedArticles.map((a) => a.id)), [savedArticles]);
 
@@ -78,87 +85,224 @@ export default function App() {
     setStudyNotes(notes);
   }, []);
 
-  const fetchEditionData = useCallback(async () => {
-    try {
-      const [newsRes, quizRes] = await Promise.all([
-        fetch('/api/news'),
-        fetch('/api/quiz'),
-      ]);
+  const fetchEditionData = useCallback(
+    async (opts?: {forceFresh?: boolean; background?: boolean}) => {
+      const forceFresh = opts?.forceFresh !== false;
+      const isBackground = Boolean(opts?.background);
 
-      if (!newsRes.ok) throw new Error('Network error');
-      const data = await newsRes.json();
+      if (isBackground) {
+        isSyncingRef.current = true;
+        setIsSyncing(true);
+      }
 
-      const nextArticles: NewsArticle[] = Array.isArray(data.articles) ? data.articles : [];
-      const nextTopFifteen: NewsArticle[] = Array.isArray(data.topFifteen) ? data.topFifteen : [];
-      const nextBreaking: BreakingWireItem[] = Array.isArray(data.breaking) ? data.breaking : [];
-      const nextFeeds: RssFeedSource[] = Array.isArray(data.feeds) ? data.feeds : [];
-      const nextMeta: SyncMeta = data.syncMeta || DEFAULT_SYNC_META;
+      lastLiveFetchAtRef.current = Date.now();
 
-      setArticles(nextArticles);
-      setTopFifteen(nextTopFifteen);
-      setBreakingItems(nextBreaking);
-      setFeeds(nextFeeds);
-      setSyncMeta(nextMeta);
-      setFetchError(
-        nextArticles.length === 0
-          ? 'No headlines were returned from the feed server yet. Tap Sync Live Feeds to fetch now.'
-          : null,
-      );
-      await saveOfflineFeedSnapshot(nextArticles, nextMeta);
+      try {
+        const newsUrl = forceFresh ? '/api/news?fresh=1' : '/api/news';
+        const [newsRes, quizRes] = await Promise.all([
+          fetch(newsUrl, {cache: 'no-store'}),
+          fetch('/api/quiz', {cache: 'no-store'}),
+        ]);
 
-      if (quizRes.ok) {
-        const quizData = await quizRes.json();
-        if (Array.isArray(quizData.questions)) {
-          setQuizQuestions(quizData.questions);
+        if (!newsRes.ok) throw new Error('Network error');
+        const data = await newsRes.json();
+
+        const nextArticles: NewsArticle[] = Array.isArray(data.articles) ? data.articles : [];
+        const nextTopFifteen: NewsArticle[] = Array.isArray(data.topFifteen) ? data.topFifteen : [];
+        const nextBreaking: BreakingWireItem[] = Array.isArray(data.breaking) ? data.breaking : [];
+        const nextFeeds: RssFeedSource[] = Array.isArray(data.feeds) ? data.feeds : [];
+        const nextMeta: SyncMeta = data.syncMeta || DEFAULT_SYNC_META;
+
+        setArticles(nextArticles);
+        setTopFifteen(nextTopFifteen);
+        setBreakingItems(nextBreaking);
+        setFeeds(nextFeeds);
+        setSyncMeta(nextMeta);
+        setFetchError(
+          nextArticles.length === 0
+            ? 'No headlines were returned from the feed server yet. Tap Refresh to fetch now.'
+            : null,
+        );
+        await saveOfflineFeedSnapshot(nextArticles, nextMeta);
+
+        if (quizRes.ok) {
+          const quizData = await quizRes.json();
+          if (Array.isArray(quizData.questions)) {
+            setQuizQuestions(quizData.questions);
+          }
+        }
+      } catch {
+        const snapshot = await loadOfflineFeedSnapshot();
+        if (snapshot.articles.length > 0) {
+          setArticles(snapshot.articles);
+          setTopFifteen(
+            snapshot.articles
+              .filter((a) => a.isTopFifteen)
+              .sort((a, b) => (a.topFifteenRank ?? 99) - (b.topFifteenRank ?? 99))
+              .slice(0, 15),
+          );
+          setBreakingItems(
+            snapshot.articles.slice(0, 10).map((a) => ({
+              id: a.id,
+              title: a.title,
+              section: a.section,
+              sourceName: a.sourceName,
+            })),
+          );
+          if (snapshot.syncMeta) setSyncMeta(snapshot.syncMeta);
+          setFetchError(null);
+        } else {
+          setFetchError(
+            'Unable to reach the live news feed service right now. Check your connection and tap Retry Sync.',
+          );
+        }
+      } finally {
+        setLoading(false);
+        if (isBackground) {
+          isSyncingRef.current = false;
+          setIsSyncing(false);
         }
       }
-    } catch {
-      const snapshot = await loadOfflineFeedSnapshot();
-      if (snapshot.articles.length > 0) {
-        setArticles(snapshot.articles);
-        setTopFifteen(
-          snapshot.articles
-            .filter((a) => a.isTopFifteen)
-            .sort((a, b) => (a.topFifteenRank ?? 99) - (b.topFifteenRank ?? 99))
-            .slice(0, 15),
-        );
-        setBreakingItems(
-          snapshot.articles.slice(0, 10).map((a) => ({
-            id: a.id,
-            title: a.title,
-            section: a.section,
-            sourceName: a.sourceName,
-          })),
-        );
-        if (snapshot.syncMeta) setSyncMeta(snapshot.syncMeta);
-        setFetchError(null);
-      } else {
-        setFetchError(
-          'Unable to reach the live news feed service right now. Check your connection and tap Retry Sync.',
-        );
+    },
+    [],
+  );
+
+  const handleSyncNow = useCallback(async () => {
+    if (!navigator.onLine || isSyncingRef.current) return;
+    isSyncingRef.current = true;
+    setIsSyncing(true);
+    setFetchError(null);
+    lastLiveFetchAtRef.current = Date.now();
+    try {
+      const res = await fetch('/api/sync', {method: 'POST', cache: 'no-store'});
+      if (!res.ok) {
+        throw new Error('Sync failed');
       }
+      await fetchEditionData({forceFresh: false});
+    } catch {
+      setFetchError('Live feed sync could not complete. Please tap Retry Sync.');
     } finally {
-      setLoading(false);
+      isSyncingRef.current = false;
+      setIsSyncing(false);
     }
-  }, []);
+  }, [fetchEditionData]);
 
   useEffect(() => {
+    let cancelled = false;
     loadLocalStudyData();
-    fetchEditionData();
+
+    loadOfflineFeedSnapshot().then((snapshot) => {
+      if (cancelled || snapshot.articles.length === 0) return;
+      setArticles((prev) => (prev.length === 0 ? snapshot.articles : prev));
+      setTopFifteen((prev) =>
+        prev.length === 0
+          ? snapshot.articles
+              .filter((a) => a.isTopFifteen)
+              .sort((a, b) => (a.topFifteenRank ?? 99) - (b.topFifteenRank ?? 99))
+              .slice(0, 15)
+          : prev,
+      );
+      setBreakingItems((prev) =>
+        prev.length === 0
+          ? snapshot.articles.slice(0, 10).map((a) => ({
+              id: a.id,
+              title: a.title,
+              section: a.section,
+              sourceName: a.sourceName,
+            }))
+          : prev,
+      );
+      if (snapshot.syncMeta) setSyncMeta(snapshot.syncMeta);
+      setLoading(false);
+    });
+
+    fetchEditionData({forceFresh: true, background: true});
 
     const poll = setInterval(() => {
-      if (navigator.onLine) {
-        fetchEditionData();
+      if (navigator.onLine && !isSyncingRef.current) {
+        fetchEditionData({forceFresh: true, background: true});
       }
-    }, 10 * 60 * 1000);
+    }, 2 * 60 * 1000);
 
-    return () => clearInterval(poll);
-  }, [fetchEditionData, loadLocalStudyData]);
+    const handleVisibility = () => {
+      if (
+        !document.hidden &&
+        navigator.onLine &&
+        !isSyncingRef.current &&
+        Date.now() - lastLiveFetchAtRef.current >= 15_000
+      ) {
+        fetchEditionData({forceFresh: true, background: true});
+      }
+    };
+
+    const handleScroll = () => {
+      const currentY = window.scrollY;
+      const scrollingDown = currentY > lastScrollYRef.current + 12;
+      lastScrollYRef.current = currentY;
+      const nearBottom =
+        window.innerHeight + currentY >= document.documentElement.scrollHeight - 480;
+
+      if (
+        ((scrollingDown && currentY > 360) || nearBottom) &&
+        navigator.onLine &&
+        !isSyncingRef.current &&
+        Date.now() - lastLiveFetchAtRef.current >= 15_000
+      ) {
+        fetchEditionData({forceFresh: true, background: true});
+      }
+    };
+
+    const handleTouchStart = (e: TouchEvent) => {
+      if (window.scrollY <= 0 && e.touches.length === 1) {
+        pullStartYRef.current = e.touches[0].clientY;
+      } else {
+        pullStartYRef.current = null;
+      }
+    };
+
+    const handleTouchMove = (e: TouchEvent) => {
+      if (pullStartYRef.current === null || window.scrollY > 0) return;
+      const delta = e.touches[0].clientY - pullStartYRef.current;
+      if (delta > 12) {
+        const clamped = Math.min(84, delta * 0.6);
+        pullDistanceRef.current = clamped;
+        setPullDistance(clamped);
+      } else {
+        pullDistanceRef.current = 0;
+        setPullDistance(0);
+      }
+    };
+
+    const handleTouchEnd = () => {
+      if (pullDistanceRef.current >= 56 && navigator.onLine && !isSyncingRef.current) {
+        handleSyncNow();
+      }
+      pullStartYRef.current = null;
+      pullDistanceRef.current = 0;
+      setPullDistance(0);
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('scroll', handleScroll, {passive: true});
+    window.addEventListener('touchstart', handleTouchStart, {passive: true});
+    window.addEventListener('touchmove', handleTouchMove, {passive: true});
+    window.addEventListener('touchend', handleTouchEnd, {passive: true});
+
+    return () => {
+      cancelled = true;
+      clearInterval(poll);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('scroll', handleScroll);
+      window.removeEventListener('touchstart', handleTouchStart);
+      window.removeEventListener('touchmove', handleTouchMove);
+      window.removeEventListener('touchend', handleTouchEnd);
+    };
+  }, [fetchEditionData, handleSyncNow, loadLocalStudyData]);
 
   useEffect(() => {
-    if (!loading && articles.length === 0 && isOnline) {
+    if (!loading && articles.length === 0 && isOnline && !isSyncingRef.current) {
       const timer = setTimeout(() => {
-        fetchEditionData();
+        fetchEditionData({forceFresh: true});
       }, 4000);
       return () => clearTimeout(timer);
     }
@@ -172,23 +316,6 @@ export default function App() {
       localStorage.setItem('hd_theme', next ? 'dark' : 'light');
     } catch {
       // ignore
-    }
-  };
-
-  const handleSyncNow = async () => {
-    if (!isOnline) return;
-    setIsSyncing(true);
-    setFetchError(null);
-    try {
-      const res = await fetch('/api/sync', {method: 'POST'});
-      if (!res.ok) {
-        throw new Error('Sync failed');
-      }
-      await fetchEditionData();
-    } catch {
-      setFetchError('Live feed sync could not complete. Please tap Retry Sync.');
-    } finally {
-      setIsSyncing(false);
     }
   };
 
@@ -298,6 +425,14 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F6F6F4] text-[#18181B] dark:bg-[#121110] dark:text-[#F4F1EA] pb-20 md:pb-8">
+      {pullDistance > 16 && (
+        <div
+          className="text-center text-xs font-semibold text-[#C8102E] dark:text-[#F87171] bg-[#FFF8F8] dark:bg-[#221515] border-b border-[#F3DCDC] dark:border-[#3A2323] transition-all"
+          style={{paddingTop: `${Math.round(pullDistance * 0.25)}px`, paddingBottom: '8px'}}
+        >
+          {pullDistance >= 56 ? 'Release to refresh live news' : 'Pull down to refresh live news'}
+        </div>
+      )}
       {/* 3-Zone Top Navigation Bar */}
       <header className="border-b border-[#E5E3DD] dark:border-[#2A2825] bg-[#FFFFFF] dark:bg-[#171614]">
         <div className="max-w-7xl mx-auto px-4 sm:px-8 lg:px-10 h-16 flex items-center justify-between gap-6">

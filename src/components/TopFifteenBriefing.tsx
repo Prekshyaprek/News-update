@@ -111,7 +111,7 @@ export function TopFifteenBriefing({
         <div className="flex flex-wrap items-center gap-4">
           <span className="inline-flex items-center gap-1.5 text-xs font-tabular text-[#52525B] dark:text-[#A1A1AA]">
             <Clock className="w-3.5 h-3.5" aria-hidden="true" />
-            15 most viewed · {totalReadMinutes}m read
+            Updated hourly · 15 most viewed · {totalReadMinutes}m read
           </span>
           <button
             type="button"

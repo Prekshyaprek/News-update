@@ -335,6 +335,7 @@ export function createDefaultStore(): PersistedStore {
     syncMeta: {
       lastSyncedAt: null,
       nextSyncAt: null,
+      topFifteenUpdatedAt: null,
       syncIntervalMinutes: 60,
       isSyncing: false,
       totalArticles: 0,

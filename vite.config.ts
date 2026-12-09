@@ -55,7 +55,9 @@ export default defineConfig(() => {
           navigateFallbackDenylist: [/^\/api\//, /^\/\.netlify\//],
           runtimeCaching: [
             {
-              urlPattern: ({url}) => url.pathname.startsWith('/api/news') || url.pathname.startsWith('/api/feeds'),
+              urlPattern: ({url}) =>
+                (url.pathname.startsWith('/api/news') && url.searchParams.get('fresh') !== '1') ||
+                url.pathname.startsWith('/api/feeds'),
               handler: 'NetworkFirst',
               options: {
                 cacheName: 'dispatch-news-api',
